@@ -1,0 +1,531 @@
+import { constants } from "node:fs";
+import { access, mkdtemp, readdir, rm } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)));
+const appPort = Number(process.env.E2E_APP_PORT ?? "3111");
+const cdpPort = Number(process.env.E2E_CDP_PORT ?? "9333");
+const baseUrl = `http://127.0.0.1:${appPort}`;
+
+function assert(condition, message) {
+  if (!condition) {
+    throw new Error(message);
+  }
+}
+
+async function isExecutable(filePath) {
+  try {
+    await access(filePath, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function findCachedChromium(cacheRoot) {
+  let entries;
+
+  try {
+    entries = await readdir(cacheRoot, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+
+  const versionDirectories = entries
+    .filter(
+      (entry) =>
+        entry.isDirectory() &&
+        (entry.name.startsWith("chromium_headless_shell-") ||
+          entry.name.startsWith("chromium-")),
+    )
+    .map((entry) => entry.name)
+    .sort()
+    .reverse();
+
+  const executableSuffixes = [
+    "chrome-headless-shell-mac-arm64/chrome-headless-shell",
+    "chrome-headless-shell-mac-x64/chrome-headless-shell",
+    "chrome-headless-shell-linux64/chrome-headless-shell",
+    "chrome-linux/chrome",
+    "chrome-mac/Chromium.app/Contents/MacOS/Chromium",
+    "chrome-mac-arm64/Chromium.app/Contents/MacOS/Chromium",
+  ];
+
+  for (const directory of versionDirectories) {
+    for (const suffix of executableSuffixes) {
+      const candidate = join(cacheRoot, directory, suffix);
+
+      if (await isExecutable(candidate)) {
+        return candidate;
+      }
+    }
+  }
+
+  return null;
+}
+
+async function findChromium() {
+  if (process.env.CHROMIUM_PATH !== undefined) {
+    assert(
+      await isExecutable(process.env.CHROMIUM_PATH),
+      `CHROMIUM_PATH is not executable: ${process.env.CHROMIUM_PATH}`,
+    );
+    return process.env.CHROMIUM_PATH;
+  }
+
+  const cachedCandidates = [
+    join(homedir(), "Library", "Caches", "ms-playwright"),
+    join(homedir(), ".cache", "ms-playwright"),
+  ];
+
+  for (const cacheRoot of cachedCandidates) {
+    const cached = await findCachedChromium(cacheRoot);
+
+    if (cached !== null) {
+      return cached;
+    }
+  }
+
+  const systemCandidates = [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/usr/bin/google-chrome",
+  ];
+
+  for (const candidate of systemCandidates) {
+    if (await isExecutable(candidate)) {
+      return candidate;
+    }
+  }
+
+  throw new Error(
+    "Chromium was not found. Set CHROMIUM_PATH to an existing executable.",
+  );
+}
+
+async function waitForHttp(url, timeoutMs, processHandle, output) {
+  const startedAt = Date.now();
+
+  while (Date.now() - startedAt < timeoutMs) {
+    if (processHandle.exitCode !== null) {
+      throw new Error(
+        `Application exited before becoming ready.\n${output.value}`,
+      );
+    }
+
+    try {
+      const response = await fetch(url);
+
+      if (response.ok) {
+        return;
+      }
+    } catch {
+      // The server is still starting.
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+
+  throw new Error(`Application did not become ready at ${url}.\n${output.value}`);
+}
+
+async function waitForCdp(timeoutMs, browserHandle, output) {
+  const startedAt = Date.now();
+
+  while (Date.now() - startedAt < timeoutMs) {
+    if (browserHandle.exitCode !== null) {
+      throw new Error(`Chromium exited before CDP was ready.\n${output.value}`);
+    }
+
+    try {
+      const response = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
+      const targets = await response.json();
+      const pageTarget = targets.find(
+        (target) =>
+          target.type === "page" &&
+          typeof target.webSocketDebuggerUrl === "string",
+      );
+
+      if (pageTarget !== undefined) {
+        return pageTarget.webSocketDebuggerUrl;
+      }
+    } catch {
+      // Chromium is still starting.
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+
+  throw new Error(`Chromium CDP did not become ready.\n${output.value}`);
+}
+
+function createCdpClient(webSocketUrl) {
+  const socket = new WebSocket(webSocketUrl);
+  let nextId = 1;
+  const pending = new Map();
+  const runtimeErrors = [];
+  const failedRequests = [];
+
+  socket.addEventListener("message", (event) => {
+    const message = JSON.parse(event.data);
+
+    if (message.id !== undefined) {
+      const request = pending.get(message.id);
+
+      if (request !== undefined) {
+        pending.delete(message.id);
+        if (message.error !== undefined) {
+          request.reject(new Error(JSON.stringify(message.error)));
+        } else {
+          request.resolve(message.result);
+        }
+      }
+      return;
+    }
+
+    if (message.method === "Runtime.exceptionThrown") {
+      runtimeErrors.push(
+        message.params.exceptionDetails.exception?.description ??
+          message.params.exceptionDetails.text,
+      );
+    }
+
+    if (
+      message.method === "Network.loadingFailed" &&
+      message.params.canceled !== true
+    ) {
+      failedRequests.push(
+        `${message.params.type}: ${message.params.errorText}`,
+      );
+    }
+  });
+
+  async function open() {
+    if (socket.readyState === WebSocket.OPEN) {
+      return;
+    }
+
+    await new Promise((resolve, reject) => {
+      socket.addEventListener("open", resolve, { once: true });
+      socket.addEventListener("error", reject, { once: true });
+    });
+  }
+
+  function command(method, params = {}) {
+    const id = nextId;
+    nextId += 1;
+
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      socket.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  async function evaluate(expression) {
+    const result = await command("Runtime.evaluate", {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+
+    if (result.exceptionDetails !== undefined) {
+      throw new Error(
+        result.exceptionDetails.exception?.description ??
+          result.exceptionDetails.text,
+      );
+    }
+
+    return result.result.value;
+  }
+
+  return {
+    command,
+    evaluate,
+    failedRequests,
+    open,
+    runtimeErrors,
+    close: () => socket.close(),
+  };
+}
+
+async function waitFor(evaluate, expression, description, timeoutMs = 8_000) {
+  const startedAt = Date.now();
+
+  while (Date.now() - startedAt < timeoutMs) {
+    if (await evaluate(expression)) {
+      return;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+
+  throw new Error(`Timed out waiting for: ${description}`);
+}
+
+function textMatcher(text) {
+  return `(value) => value.replace(/\\s+/g, " ").trim() === ${JSON.stringify(text)}`;
+}
+
+async function clickByText(evaluate, selector, text) {
+  const clicked = await evaluate(`(() => {
+    const element = [...document.querySelectorAll(${JSON.stringify(selector)})]
+      .find((candidate) => (${textMatcher(text)})(candidate.textContent ?? ""));
+    if (!(element instanceof HTMLElement)) return false;
+    element.click();
+    return true;
+  })()`);
+
+  assert(clicked, `Element not found: ${selector} with text "${text}"`);
+}
+
+async function selectByLabel(evaluate, labelText, value, occurrence = 0) {
+  const changed = await evaluate(`(() => {
+    const labels = [...document.querySelectorAll("label")]
+      .filter((label) => {
+        const labelSpan = label.querySelector(":scope > span");
+        return labelSpan?.textContent?.trim() === ${JSON.stringify(labelText)};
+      });
+    const field = labels[${occurrence}]?.querySelector("select");
+    if (!(field instanceof HTMLSelectElement)) return false;
+    field.value = ${JSON.stringify(value)};
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  })()`);
+
+  assert(changed, `Select not found for label "${labelText}"`);
+}
+
+async function stopProcess(processHandle) {
+  if (processHandle === null || processHandle.exitCode !== null) {
+    return;
+  }
+
+  processHandle.kill("SIGTERM");
+  await Promise.race([
+    new Promise((resolve) => processHandle.once("exit", resolve)),
+    new Promise((resolve) => setTimeout(resolve, 2_000)),
+  ]);
+}
+
+async function run() {
+  await access(join(projectRoot, ".next", "BUILD_ID"), constants.R_OK).catch(
+    () => {
+      throw new Error("Production build is missing. Run npm run build first.");
+    },
+  );
+
+  const chromiumPath = await findChromium();
+  const profileDirectory = await mkdtemp(join(tmpdir(), "rfq-desk-e2e-"));
+  const serverOutput = { value: "" };
+  const browserOutput = { value: "" };
+  let serverHandle = null;
+  let browserHandle = null;
+  let client = null;
+
+  try {
+    serverHandle = spawn(
+      process.execPath,
+      [
+        join(projectRoot, "node_modules", "next", "dist", "bin", "next"),
+        "start",
+        "--port",
+        String(appPort),
+      ],
+      {
+        cwd: projectRoot,
+        env: { ...process.env, NODE_ENV: "production" },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    serverHandle.stdout.on("data", (chunk) => {
+      serverOutput.value = `${serverOutput.value}${chunk}`.slice(-20_000);
+    });
+    serverHandle.stderr.on("data", (chunk) => {
+      serverOutput.value = `${serverOutput.value}${chunk}`.slice(-20_000);
+    });
+    await waitForHttp(`${baseUrl}/requests`, 20_000, serverHandle, serverOutput);
+
+    browserHandle = spawn(
+      chromiumPath,
+      [
+        "--headless",
+        "--no-sandbox",
+        "--single-process",
+        "--no-zygote",
+        "--disable-gpu",
+        `--remote-debugging-port=${cdpPort}`,
+        `--user-data-dir=${profileDirectory}`,
+        "about:blank",
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    browserHandle.stdout.on("data", (chunk) => {
+      browserOutput.value = `${browserOutput.value}${chunk}`.slice(-20_000);
+    });
+    browserHandle.stderr.on("data", (chunk) => {
+      browserOutput.value = `${browserOutput.value}${chunk}`.slice(-20_000);
+    });
+
+    const webSocketUrl = await waitForCdp(
+      15_000,
+      browserHandle,
+      browserOutput,
+    );
+    client = createCdpClient(webSocketUrl);
+    await client.open();
+    await client.command("Runtime.enable");
+    await client.command("Network.enable");
+    await client.command("Page.enable");
+    await client.command("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height: 1000,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+
+    await client.command("Page.navigate", { url: `${baseUrl}/requests` });
+    await waitFor(
+      client.evaluate,
+      `document.querySelector("h1")?.textContent === "Очередь запросов"`,
+      "request queue",
+    );
+    assert(
+      await client.evaluate(
+        `document.querySelectorAll(".request-table tbody tr").length === 4`,
+      ),
+      "The initial queue must contain four requests",
+    );
+
+    await clickByText(
+      client.evaluate,
+      "button",
+      "Импортировать новое письмо",
+    );
+    await waitFor(
+      client.evaluate,
+      `document.querySelector('[role="dialog"]') !== null`,
+      "import dialog",
+    );
+    await clickByText(client.evaluate, "button", "Запустить разбор");
+    await waitFor(
+      client.evaluate,
+      `document.body.innerText.includes("Карточка создана")`,
+      "successful deterministic import",
+      5_000,
+    );
+    await clickByText(client.evaluate, "a", "Открыть карточку");
+    await waitFor(
+      client.evaluate,
+      `document.querySelector("h1")?.textContent?.includes("СтройПак") === true`,
+      "imported request detail",
+    );
+
+    assert(
+      await client.evaluate(
+        `document.querySelectorAll(".extracted-item")[1]?.querySelector("select")?.value === "package"`,
+      ),
+      "The parser must intentionally extract the second unit as package",
+    );
+    await selectByLabel(client.evaluate, "Ед. изм.", "roll", 1);
+    await selectByLabel(
+      client.evaluate,
+      "Менеджер",
+      "manager-irina-sokolova",
+    );
+    await selectByLabel(client.evaluate, "SLA", "4h");
+    await waitFor(
+      client.evaluate,
+      `[...document.querySelectorAll("button")].some((button) =>
+        button.textContent?.trim() === "Подтвердить карточку" && !button.disabled
+      )`,
+      "enabled confirm button",
+    );
+    await clickByText(client.evaluate, "button", "Подтвердить карточку");
+    await waitFor(
+      client.evaluate,
+      `document.body.innerText.includes("Запрос принят в работу")`,
+      "confirmed state",
+    );
+    await clickByText(client.evaluate, "button", "Создать черновик");
+    await waitFor(
+      client.evaluate,
+      `document.querySelector(".draft-editor textarea")?.value.length > 0`,
+      "clarification draft",
+    );
+
+    const draft = await client.evaluate(
+      `document.querySelector(".draft-editor textarea")?.value ?? ""`,
+    );
+    assert(
+      draft.includes("срок поставки") && draft.includes("адрес доставки"),
+      "Draft must ask only for the fixture missing fields",
+    );
+    assert(
+      !draft.toLowerCase().includes("единиц"),
+      "Draft must not ask about the corrected unit",
+    );
+
+    await clickByText(client.evaluate, "a", "← К очереди запросов");
+    await waitFor(
+      client.evaluate,
+      `document.querySelector("h1")?.textContent === "Очередь запросов"`,
+      "return to request queue",
+    );
+    const updatedRow = await client.evaluate(`(() => {
+      const row = [...document.querySelectorAll(".request-table tbody tr")]
+        .find((candidate) => candidate.textContent?.includes("СтройПак"));
+      return row?.textContent?.replace(/\\s+/g, " ").trim() ?? "";
+    })()`);
+    assert(updatedRow.includes("В работе"), "Updated status was not shown");
+    assert(updatedRow.includes("Ирина Соколова"), "Manager was not shown");
+    assert(
+      await client.evaluate(
+        `document.querySelectorAll(".request-table tbody tr").length === 5`,
+      ),
+      "The updated queue must contain the imported request",
+    );
+    assert(
+      client.runtimeErrors.length === 0,
+      `Console errors: ${client.runtimeErrors.join(" | ")}`,
+    );
+    assert(
+      client.failedRequests.length === 0,
+      `Failed requests: ${client.failedRequests.join(" | ")}`,
+    );
+
+    console.log(
+      JSON.stringify(
+        {
+          browser: chromiumPath,
+          viewport: "1440x1000",
+          queueRowsBefore: 4,
+          queueRowsAfter: 5,
+          correctedUnit: "roll",
+          assignedManager: "Ирина Соколова",
+          updatedStatus: "В работе",
+          draftGenerated: true,
+          consoleErrors: client.runtimeErrors.length,
+          failedRequests: client.failedRequests.length,
+        },
+        null,
+        2,
+      ),
+    );
+    console.log("E2E smoke passed");
+  } finally {
+    client?.close();
+    await stopProcess(browserHandle);
+    await stopProcess(serverHandle);
+    await rm(profileDirectory, { recursive: true, force: true });
+  }
+}
+
+run().catch((error) => {
+  console.error(error instanceof Error ? error.stack : error);
+  process.exitCode = 1;
+});

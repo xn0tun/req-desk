@@ -1,0 +1,121 @@
+# QA report — этапы 7 и 8
+
+Дата проверки: 2026-07-28.
+
+## Среда
+
+- локальная production-сборка Next.js 16.2.12;
+- Node.js/npm из текущего окружения проекта;
+- Google Chrome for Testing 143.0.7499.4, headless Chromium;
+- desktop viewport: 1440×1000;
+- узкий viewport: 390×844;
+- только синтетические fixtures, без сети приложения и внешних API.
+
+Встроенный browser-инструмент не был доступен: `getForUrl` вернул `No browser is available`, `browsers.list()` — пустой список. По ранее выданному разрешению проверка продолжена в уже установленном локальном Chromium. Новые skills, MCP-серверы, browser downloads и npm-пакеты не устанавливались.
+
+## Unit tests
+
+Восемь существующих Vitest-файлов покрывают обязательный минимальный набор:
+
+- schemas — валидные и невалидные доменные данные;
+- mock parser — детерминированность, намеренная ошибка `package`, отсутствие цен и неизвестный fixture;
+- SLA — просрочка, сроки, completed/not-RFQ;
+- draft generation — только отсутствующие поля и отсутствие лишних вопросов;
+- request state transitions — import, correction/save, confirmation, draft, follow-up, incomplete confirmation и reset.
+
+Дополнительно покрыты missing fields, request selectors и analytics selectors. Дублирующие unit-тесты не добавлялись.
+
+## E2E smoke
+
+Добавлен `scripts/e2e-smoke.mjs` и команда `npm run e2e`. Smoke выполнил:
+
+1. открытие очереди с четырьмя seed-запросами;
+2. импорт fixture «СтройПак»;
+3. открытие карточки;
+4. проверку исходной ошибочной единицы `package`;
+5. исправление единицы на `roll`;
+6. назначение Ирины Соколовой и SLA 4 часа;
+7. подтверждение карточки;
+8. создание черновика с вопросами только о сроке и адресе доставки;
+9. возврат в очередь;
+10. проверку пятой строки, статуса «В работе» и назначенного менеджера.
+
+В этом прогоне: console errors — 0, failed requests — 0.
+
+## Ручной browser QA
+
+Проверено на production build:
+
+- desktop: очередь, плотность таблицы, empty state и invalid-id state визуально просмотрены по screenshots;
+- узкий viewport: document overflow отсутствует на очереди, карточке, аналитике и просрочках; таблица прокручивается внутри панели; split-view карточки складывается в одну колонку;
+- navigation: `/requests` → `/overdue` → `/analytics` → `/requests`;
+- основные кнопки: import, запуск разбора, закрытие dialog, сброс фильтров, reset demo, переход назад;
+- reset demo: после импорта восстановлены четыре seed-запроса;
+- duplicate import: два запуска оставили одну строку «СтройПак»;
+- invalid id: `/requests/does-not-exist` показал «Запрос не найден», ссылка возврата сработала;
+- empty filters: поиск без совпадений показал empty state, сброс восстановил четыре строки;
+- console errors — 0;
+- runtime exceptions — 0;
+- failed requests — 0.
+
+Временные доказательные screenshots были сохранены в `/tmp/rfq-qa-desktop-queue.png`, `/tmp/rfq-qa-empty-filter.png`, `/tmp/rfq-qa-invalid-id.png`, `/tmp/rfq-qa-narrow-queue.png` и `/tmp/rfq-qa-narrow-detail.png`.
+
+## Найденные ошибки и исправления
+
+1. Первый `npm run lint` после добавления e2e-скрипта завершился с 20 `no-undef` для Node/Web globals. В `eslint.config.mjs` добавлена узкая конфигурация только для `scripts/**/*.mjs`; повторный lint прошёл.
+2. Duplicate import не создавал вторую запись, но ошибочно сообщал «Карточка создана». Dialog теперь показывает «Карточка уже есть в очереди. Повторная запись не создана». После исправления browser QA, lint, unit tests, build и e2e повторены.
+3. Первый ручной QA-run остановился из-за слишком строгого text selector навигации, учитывавшего декоративный символ ссылки. Исправлен QA selector; приложение не менялось из-за этой ошибки, полный run повторён.
+
+## Доказательства команд
+
+Финальные прогоны:
+
+```text
+npm run lint
+exit 0
+
+npm test
+Test Files  8 passed (8)
+Tests       34 passed (34)
+exit 0
+
+npm run build
+Compiled successfully
+TypeScript completed
+7/7 static pages generated
+exit 0
+
+npm run e2e
+queueRowsBefore: 4
+queueRowsAfter: 5
+correctedUnit: roll
+assignedManager: Ирина Соколова
+updatedStatus: В работе
+draftGenerated: true
+consoleErrors: 0
+failedRequests: 0
+E2E smoke passed
+exit 0
+```
+
+## Оставшиеся ограничения
+
+- Проверен только локальный Chromium 143; Firefox, Safari и реальный mobile browser не проверялись.
+- `npm run e2e` требует готовую production-сборку и доступный Chromium; при нестандартном пути нужен `CHROMIUM_PATH`.
+- Session state намеренно сбрасывается при hard refresh и не синхронизируется между вкладками.
+- Реальные email, файлы, API, auth, database, цены и наличие не тестировались, потому что их нет в scope демо.
+- Screenshots в `/tmp` являются временными QA-артефактами, а не частью репозитория.
+
+## Финальная перепроверка документационного этапа
+
+Дата: 2026-07-28.
+
+- `npm run lint` — exit 0;
+- `npm test` — 8 файлов, 34 теста, exit 0;
+- `npm run e2e` — основной flow пройден, console errors 0, failed requests 0, exit 0;
+- `npm run build` — production build и TypeScript прошли, exit 0;
+- отдельный production browser smoke — 1440×1000 и 390×844, navigation/empty/invalid-id/duplicate/reset прошли, console/runtime/network ошибок нет;
+- README и `DEMO_SCRIPT.md` проверены на совпадение с фактическими маршрутами, контролами и ограничениями.
+- `git diff --check` не выполнен: каталог не является Git-репозиторием; проверка trailing whitespace в проектных Markdown-файлах прошла.
+
+Встроенная browser-сессия оставалась недоступной (`No browser is available`, список браузеров пуст), поэтому по ранее выданному разрешению использован существующий локальный Chromium без установки дополнительных инструментов.

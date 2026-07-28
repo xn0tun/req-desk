@@ -1,0 +1,161 @@
+# RFQ Desk — Architecture
+
+## 1. Архитектурная цель
+
+RFQ Desk — локальное интерактивное микро-демо одного процесса: тестовое письмо превращается в проверенную карточку RFQ с ответственным, deadline, локальным черновиком и follow-up. Архитектура оптимизирована для повторяемого walkthrough на синтетических данных, а не для SaaS, CRM или production-развёртывания.
+
+## 2. Стек
+
+- Next.js App Router и React;
+- TypeScript `strict`;
+- Tailwind CSS и один локальный stylesheet;
+- Zod как источник доменных и session-схем;
+- React Context + `useReducer` для состояния одной вкладки;
+- детерминированные TypeScript fixtures, mock parser и генератор черновика;
+- Vitest для schema, domain, parser, selectors и reducer tests.
+
+Нет backend database, browser storage, auth, реальных API, email SDK, Redux или component library.
+
+## 3. Runtime-модель
+
+`DemoProvider` создаёт валидированный `DemoState` из четырёх seed-запросов, их исходных писем и списка менеджеров. Состояние живёт только в памяти текущей вкладки. Обновление страницы или действие «Сбросить демо» возвращает seed.
+
+Очередь, карточка, просрочки и аналитика читают одну коллекцию RFQ. Просрочка, SLA, полнота, readiness и наличие следующего шага вычисляются чистыми функциями. UI не хранит вторую копию этих бизнес-правил.
+
+Форма карточки допускает промежуточно невалидный строковый ввод локально. В `DemoState` попадает только Zod-валидная проекция: некорректное количество или email превращаются в явный пропуск и блокируют подтверждение.
+
+## 4. Структура
+
+```text
+app/
+  layout.tsx
+  page.tsx
+  requests/
+    page.tsx
+    [requestId]/
+      page.tsx
+  overview/
+    page.tsx
+  globals.css
+components/
+  app-shell/
+  request-queue/
+  request-detail/
+  overview/
+  shared/
+lib/
+  schemas.ts
+  types.ts
+  labels.ts
+  request-rules.ts
+  request-selectors.ts
+  overview-selectors.ts
+  sla.ts
+  mock-parser.ts
+  draft-generator.ts
+  demo-clock.ts
+  demo-state.tsx
+  fixtures/
+    emails.ts
+    requests.ts
+    managers.ts
+tests/
+  domain/
+  services/
+  state/
+```
+
+Абстрактные `utils/` и дополнительные слои не используются.
+
+## 5. Доменная модель
+
+Все модели заданы строгими Zod-схемами, TypeScript-типы выводятся через `z.infer`.
+
+- `MockEmail`: отправитель, тема, текст, synthetic attachments и fixture id.
+- `RFQItem`: наименование, артикул, quantity, unit, notes и confidence.
+- `ParsingIssue`: missing/uncertain issue с `fieldPath` и признаком разрешения.
+- `RFQRequest`: источник, customer fields, позиции, workflow status, manager, deadline, delivery fields, follow-up и activity.
+- `Manager`: идентификатор, имя, инициалы и active flag.
+- `ActivityLogEntry`: тип, время, описание и actor.
+- `ClarificationDraft`: request id, текст и детерминированные timestamps.
+- `DemoState`: requests, emails, managers и drafts одной вкладки.
+
+Неизвестные значения представлены `null`, а не `undefined`.
+
+## 6. Бизнес-правила
+
+Подтверждение требует:
+
+- компанию;
+- валидный contact email;
+- минимум одну позицию с наименованием, положительным количеством и единицей;
+- менеджера;
+- deadline первого действия;
+- отсутствие открытого uncertain parsing issue.
+
+Срок и адрес доставки не блокируют подтверждение: они остаются вопросами для черновика. Подтверждение означает только «принять в работу», не отправку предложения.
+
+`overdue`, SLA, `isUnassigned`, `hasNextStep` и эффективный display status вычисляются из RFQ и фиксированного `DEMO_NOW`.
+
+## 7. Session state и события
+
+Reducer поддерживает только сценарий демо:
+
+- добавить результат локального импорта;
+- сохранить валидную проекцию карточки;
+- подтвердить запрос при выполненном readiness-contract;
+- создать или изменить локальный черновик;
+- назначить follow-up;
+- сбросить seed.
+
+Reducer не выполняет сеть, не читает файлы и не обращается к browser storage. Значимые действия добавляются в activity log текущей сессии.
+
+## 8. Детерминированные services
+
+### Mock parser
+
+`RfqParser` принимает `MockEmail` и возвращает `RFQParseResult`. Единственный импортируемый fixture «СтройПак» всегда даёт один результат; вторая позиция намеренно распознаётся как `20 package`, а доставка остаётся неизвестной. Неизвестный fixture возвращает контролируемую ошибку.
+
+### Генератор черновика
+
+Чистая функция формирует редактируемый текст из контакта, позиций и открытых issues. Текст хранится отдельно от RFQ и никогда не отправляется.
+
+### Mock-вложения
+
+Превью — визуальная имитация известных fixture-данных. Реальные Excel/PDF не загружаются и не читаются.
+
+## 9. Маршруты
+
+- `/requests` — очередь, фильтры и локальный импорт;
+- `/requests/[requestId]` — simultaneous source/extraction view и workflow;
+- `/overdue` — запросы с нарушенным SLA;
+- `/analytics` — операционные показатели и полнота данных;
+- `/overview` — redirect на `/analytics` для совместимости;
+- `/` — redirect на `/requests`.
+
+## 10. Границы UI
+
+`app/` собирает маршруты, `components/` отображает состояние и ввод, `lib/` хранит схемы, правила, state и fixtures. Компоненты не рассчитывают SLA или просрочку самостоятельно.
+
+Все действия явно названы как локальные. В интерфейсе нет цены, наличия, отправки email, реальной авторизации или сохранения в production.
+
+## 11. Будущая замена parser
+
+Если продуктовая гипотеза подтвердится, интерфейс `RfqParser` можно сохранить и заменить adapter через server-only Route Handler с валидацией существующей Zod-схемой. Provider SDK, secrets, upload/OCR pipeline, retries и database не реализованы и не входят в демо.
+
+## 12. Проверки
+
+- schema/domain/service/state tests — Vitest;
+- `npm run lint`;
+- `npm test`;
+- `npm run build`;
+- `npm run e2e` — один dependency-free Chromium/CDP smoke поверх готовой production-сборки;
+- production browser QA полного сценария, отрицательной quantity-validation, filters, overdue, analytics, reset, focus и responsive layout.
+
+E2E-скрипт не является вторым test runner: он использует Node.js API и Chromium DevTools Protocol, ищет локальный Chromium или принимает `CHROMIUM_PATH`. Snapshot-heavy UI tests не используются.
+
+## 13. Зависимости
+
+Runtime: `next`, `react`, `react-dom`, `zod`.
+
+Development: `typescript`, `tailwindcss`, `eslint`, `vitest` и типы React/Node. Других зависимостей нет.

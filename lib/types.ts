@@ -1,0 +1,41 @@
+import { z } from "zod";
+
+import {
+  activityLogEntrySchema,
+  activityTypeSchema,
+  clarificationDraftSchema,
+  confidenceSchema,
+  demoStateSchema,
+  managerSchema,
+  missingFieldCodeSchema,
+  missingFieldSchema,
+  mockAttachmentSchema,
+  mockEmailSchema,
+  parsingIssueSchema,
+  rfqItemSchema,
+  rfqParseResultSchema,
+  rfqRequestSchema,
+  rfqStatusSchema,
+  rfqUnitSchema,
+  slaResultSchema,
+  slaStateSchema,
+} from "./schemas";
+
+export type RFQStatus = z.infer<typeof rfqStatusSchema>;
+export type RFQUnit = z.infer<typeof rfqUnitSchema>;
+export type Confidence = z.infer<typeof confidenceSchema>;
+export type ActivityType = z.infer<typeof activityTypeSchema>;
+export type ParsingIssue = z.infer<typeof parsingIssueSchema>;
+export type ActivityLogEntry = z.infer<typeof activityLogEntrySchema>;
+export type RFQItem = z.infer<typeof rfqItemSchema>;
+export type Manager = z.infer<typeof managerSchema>;
+export type RFQRequest = z.infer<typeof rfqRequestSchema>;
+export type MockAttachment = z.infer<typeof mockAttachmentSchema>;
+export type MockEmail = z.infer<typeof mockEmailSchema>;
+export type MissingFieldCode = z.infer<typeof missingFieldCodeSchema>;
+export type MissingField = z.infer<typeof missingFieldSchema>;
+export type RFQParseResult = z.infer<typeof rfqParseResultSchema>;
+export type SlaState = z.infer<typeof slaStateSchema>;
+export type SlaResult = z.infer<typeof slaResultSchema>;
+export type ClarificationDraft = z.infer<typeof clarificationDraftSchema>;
+export type DemoState = z.infer<typeof demoStateSchema>;
