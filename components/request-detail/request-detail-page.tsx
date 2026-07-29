@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { DEMO_NOW, DEMO_TIME_ZONE, getDemoNow } from "../../lib/demo-clock";
@@ -312,6 +313,7 @@ function ExtractionColumn({
   email: MockEmail;
 }>) {
   const { state, dispatch } = useDemoState();
+  const router = useRouter();
   const existingDraft = state.drafts.find(
     (candidate) => candidate.requestId === request.id,
   );
@@ -424,6 +426,15 @@ function ExtractionColumn({
     setDraftText(draft.text);
     setDemoSendFeedback("");
     dispatch({ type: "save_draft", draft });
+  }
+
+  function confirmRequest() {
+    if (!readyToConfirm) {
+      return;
+    }
+
+    dispatch({ type: "confirm_request", request: localRequest });
+    router.replace(`/requests/${localRequest.id}`);
   }
 
   function updateDraft(value: string) {
@@ -840,9 +851,7 @@ function ExtractionColumn({
             type="button"
             className="primary-button readiness-action"
             disabled={!readyToConfirm}
-            onClick={() =>
-              dispatch({ type: "confirm_request", request: localRequest })
-            }
+            onClick={confirmRequest}
           >
             Подтвердить карточку
           </button>
@@ -998,7 +1007,7 @@ function ExtractionColumn({
           </div>
         </div>
         <ol className="activity-list">
-          {localRequest.activities.toReversed().map((activity) => (
+          {[...localRequest.activities].reverse().map((activity) => (
             <li key={activity.id}>
               <span className="activity-dot" aria-hidden="true" />
               <div>

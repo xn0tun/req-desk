@@ -33,7 +33,7 @@ function getFirstAssignmentTime(request: RFQRequest): number | null {
     )
     .map((activity) => new Date(activity.createdAt).getTime())
     .filter((createdAt) => createdAt >= receivedAt)
-    .toSorted((left, right) => left - right)[0];
+    .sort((left, right) => left - right)[0];
 
   return assignment === undefined ? null : assignment - receivedAt;
 }
@@ -115,7 +115,7 @@ export function getOverdueRequests(
       overdueMs:
         nowMs - new Date(request.responseDeadline ?? request.receivedAt).getTime(),
     }))
-    .toSorted((left, right) => right.overdueMs - left.overdueMs);
+    .sort((left, right) => right.overdueMs - left.overdueMs);
 }
 
 export function getAnalyticsData(
@@ -134,7 +134,7 @@ export function getAnalyticsData(
       request,
       percent: getRequestCompletenessPercent(request),
     }))
-    .toSorted(
+    .sort(
       (left, right) =>
         new Date(right.request.receivedAt).getTime() -
         new Date(left.request.receivedAt).getTime(),

@@ -309,7 +309,7 @@ export function RequestQueuePage() {
           }
           return true;
         })
-        .toSorted((left, right) => {
+        .sort((left, right) => {
           const overdueDifference =
             Number(isRequestOverdue(right, now)) -
             Number(isRequestOverdue(left, now));

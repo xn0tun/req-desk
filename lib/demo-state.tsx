@@ -111,6 +111,33 @@ function replaceRequest(
   });
 }
 
+function upsertRequest(
+  state: DemoState,
+  request: RFQRequest,
+): DemoState {
+  const parsedRequest = rfqRequestSchema.parse(request);
+  const requestExists = state.requests.some(
+    (candidate) => candidate.id === parsedRequest.id,
+  );
+
+  return demoStateSchema.parse({
+    ...state,
+    requests: requestExists
+      ? state.requests.map((candidate) =>
+          candidate.id === parsedRequest.id ? parsedRequest : candidate,
+        )
+      : [parsedRequest, ...state.requests],
+  });
+}
+
+function isConfirmedRequest(request: RFQRequest): boolean {
+  return (
+    request.status === "in_progress" ||
+    request.status === "waiting_for_customer" ||
+    request.status === "completed"
+  );
+}
+
 export function demoReducer(
   state: DemoState,
   action: DemoAction,
@@ -145,12 +172,22 @@ export function demoReducer(
 
     case "confirm_request": {
       const request = rfqRequestSchema.parse(action.request);
+      const existingRequest = state.requests.find(
+        (candidate) => candidate.id === request.id,
+      );
+
+      if (
+        existingRequest !== undefined &&
+        isConfirmedRequest(existingRequest)
+      ) {
+        return state;
+      }
 
       if (!canConfirmRequest(request)) {
         return state;
       }
 
-      return replaceRequest(
+      return upsertRequest(
         state,
         appendActivity(
           rfqRequestSchema.parse({
