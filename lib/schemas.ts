@@ -98,6 +98,7 @@ export const rfqRequestSchema = z
     contactEmail: nullableContactEmailSchema,
     contactPhone: nullableTextSchema,
     items: z.array(rfqItemSchema),
+    overallConfidence: confidenceSchema.nullable(),
     deliveryDeadline: nullableTextSchema,
     deliveryAddress: nullableTextSchema,
     status: rfqStatusSchema,
@@ -151,7 +152,51 @@ export const mockEmailSchema = z
     receivedAt: z.string().datetime({ offset: true }),
     body: requiredTextSchema,
     attachments: z.array(mockAttachmentSchema),
-    isSynthetic: z.literal(true),
+    isSynthetic: z.boolean(),
+  })
+  .strict();
+
+export const manualEmailInputSchema = z
+  .object({
+    senderName: z.string().trim().min(1).max(160),
+    senderEmail: z.string().trim().email().max(320),
+    subject: z.string().trim().min(1).max(300),
+    body: z.string().trim().min(1).max(20_000),
+  })
+  .strict();
+
+export const rfqExtractionMissingFieldSchema = z.enum([
+  "companyName",
+  "contactName",
+  "contactEmail",
+  "items",
+  "items.name",
+  "items.quantity",
+  "items.unit",
+  "items.article",
+  "items.specification",
+]);
+
+export const rfqExtractionItemSchema = z
+  .object({
+    name: nullableTextSchema,
+    quantity: z.number().positive().nullable(),
+    unit: rfqUnitSchema.nullable(),
+    article: nullableTextSchema,
+    specification: nullableTextSchema,
+    confidence: confidenceSchema,
+  })
+  .strict();
+
+export const rfqExtractionSchema = z
+  .object({
+    companyName: nullableTextSchema,
+    contactName: nullableTextSchema,
+    contactEmail: nullableContactEmailSchema,
+    subject: requiredTextSchema,
+    items: z.array(rfqExtractionItemSchema),
+    missingFields: z.array(rfqExtractionMissingFieldSchema),
+    overallConfidence: confidenceSchema,
   })
   .strict();
 
@@ -176,6 +221,33 @@ export const missingFieldSchema = z
 export const rfqParseResultSchema = z
   .object({
     request: rfqRequestSchema,
+  })
+  .strict();
+
+export const manualRfqImportResultSchema = z
+  .object({
+    email: mockEmailSchema,
+    result: rfqParseResultSchema,
+  })
+  .strict();
+
+export const rfqParseApiErrorCodeSchema = z.enum([
+  "INVALID_INPUT",
+  "MISSING_CONFIGURATION",
+  "PROVIDER_ERROR",
+  "INVALID_PROVIDER_RESPONSE",
+  "TIMEOUT",
+  "INTERNAL_ERROR",
+]);
+
+export const rfqParseApiErrorSchema = z
+  .object({
+    error: z
+      .object({
+        code: rfqParseApiErrorCodeSchema,
+        message: requiredTextSchema,
+      })
+      .strict(),
   })
   .strict();
 

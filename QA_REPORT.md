@@ -119,3 +119,55 @@ exit 0
 - `git diff --check` не выполнен: каталог не является Git-репозиторием; проверка trailing whitespace в проектных Markdown-файлах прошла.
 
 Встроенная browser-сессия оставалась недоступной (`No browser is available`, список браузеров пуст), поэтому по ранее выданному разрешению использован существующий локальный Chromium без установки дополнительных инструментов.
+
+## Дополнение: ручной AI-разбор
+
+Дата: 2026-07-29.
+
+Проверен новый путь «Импортировать новое письмо» → «Вставить письмо»:
+
+- форма содержит отправителя, email отправителя, тему и текст письма;
+- пустая форма показывает client-side ошибку и не отправляет запрос;
+- production Route Handler без `OPENROUTER_API_KEY` возвращает
+  `500 / MISSING_CONFIGURATION`, UI показывает русское сообщение без
+  внутренних деталей;
+- invalid JSON запроса возвращает `400 / INVALID_INPUT`;
+- после возврата в режим «Демо-письмо» старый flow проходит до статуса
+  «В работе», автоназначения Ирины Соколовой и черновика;
+- Chromium/CDP viewport — 1440×1000, console errors — 0, failed requests — 0.
+
+Финальный прогон:
+
+```text
+npm run lint
+exit 0
+
+npm run typecheck
+exit 0
+
+npm test
+Test Files  11 passed (11)
+Tests       63 passed (63)
+exit 0
+
+npm run build
+Compiled successfully
+TypeScript completed
+8/8 static pages generated
+/api/rfq/parse собран как dynamic Route Handler
+exit 0
+
+npm run e2e
+manualModeValidated: true
+missingKeyErrorVisible: true
+updatedStatus: В работе
+consoleErrors: 0
+failedRequests: 0
+exit 0
+```
+
+Интерактивная in-app browser-сессия снова была недоступна: runtime вернул
+`No browser is available`, а список браузеров был пуст. Поэтому использован
+репозиторный production Chromium/CDP smoke. Live-success OpenRouter не
+проверялся: локальный API-ключ не читался и не предоставлялся; provider-path
+покрыт изолированными тестами с подменённым `fetch`.

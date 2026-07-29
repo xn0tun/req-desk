@@ -372,7 +372,7 @@ npm start
 
 Финальные проверки: `npm run lint` — exit 0; `npm test` — 8 файлов и 34 теста прошли; `npm run e2e` — exit 0, основной flow завершён со статусом «В работе», console errors и failed requests — 0; `npm run build` — exit 0, TypeScript и семь маршрутов собраны. Отдельный browser smoke production-сборки прошёл на 1440×1000 и 390×844: navigation, empty filters, invalid id, duplicate import, reset и responsive layout проверены, console/runtime/network ошибок нет.
 
-Честно не выполнено и остаётся вне scope: запись и фактический тайминг видео, Vercel deployment, реальные n8n/email/LLM интеграции, database/auth, cross-browser matrix и проверка реальных файлов. `git diff --check` недоступен, потому что каталог не является Git-репозиторием; отдельная проверка trailing whitespace в проектных Markdown-файлах прошла.
+Честно не выполнено и остаётся вне scope: запись и фактический тайминг видео, Vercel deployment, реальные n8n/email-интеграции, AI-функции кроме ручного текстового разбора, database/auth, cross-browser matrix и проверка реальных файлов. `git diff --check` недоступен, потому что каталог не является Git-репозиторием; отдельная проверка trailing whitespace в проектных Markdown-файлах прошла.
 
 ### Scope
 
@@ -410,3 +410,36 @@ git diff --check
 - не превращать документацию в roadmap production-системы;
 - не добавлять неподтверждённые метрики эффективности;
 - не скрывать известные ограничения демо.
+
+## 10. Ручной AI-разбор письма
+
+**Статус: выполнено и проверено 2026-07-29.**
+
+Добавлены ручной режим импорта, `POST /api/rfq/parse`, strict OpenRouter
+structured output, повторная Zod-валидация, безопасное преобразование в
+существующий `RFQParseResult`, 20-секундный timeout и понятные UI-ошибки.
+Fixture parser, confirmation и deterministic auto-assignment не изменены.
+
+### Scope
+
+- сохранить существующий fixture-flow;
+- добавить режим ручной вставки отправителя, email, темы и текста;
+- вызвать OpenRouter только через server-side Route Handler;
+- получить strict structured output и повторно проверить его Zod;
+- преобразовать результат в существующий `RFQParseResult` и `DemoState`;
+- не менять confirmation и deterministic auto-assignment.
+
+### Проверки
+
+- валидный structured response;
+- invalid JSON и Zod-invalid response;
+- пустые позиции и неизвестная единица;
+- provider error и timeout;
+- старый mock flow;
+- `npm run lint`, `npm run typecheck`, `npm test`, `npm run build` и browser QA.
+
+Фактически прошли: lint, typecheck, 11 файлов/63 теста, production build и
+Chromium/CDP smoke на 1440×1000. Smoke проверил четыре поля ручного режима,
+client-side validation, безопасную ошибку отсутствующего ключа и старый полный
+fixture-flow; console errors и failed requests — 0. Live-вызов OpenRouter не
+выполнялся, потому что API-ключ не предоставлен в текущей проверке.

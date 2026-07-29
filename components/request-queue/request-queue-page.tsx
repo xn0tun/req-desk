@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
 import { DEMO_TIME_ZONE, getDemoNow } from "../../lib/demo-clock";
@@ -16,6 +17,11 @@ import {
   isRequestUnassigned,
   matchesRequestSearch,
 } from "../../lib/request-selectors";
+import {
+  manualEmailInputSchema,
+  manualRfqImportResultSchema,
+  rfqParseApiErrorSchema,
+} from "../../lib/schemas";
 import { getSla, isRequestOverdue } from "../../lib/sla";
 import type {
   Manager,
@@ -29,6 +35,7 @@ type StatusFilter = RFQStatus | "all";
 type ManagerFilter = string | "all" | "unassigned";
 type QuickFilter = "all" | "unassigned" | "overdue" | "without_next_step";
 type ImportPhase = "idle" | "processing" | "success" | "duplicate" | "error";
+type ImportMode = "fixture" | "manual";
 
 const STATUS_OPTIONS = Object.keys(rfqStatusLabels) as RFQStatus[];
 const MOCK_IMPORT_DELAY_MS = 1_000;
@@ -69,15 +76,34 @@ function ImportDialog({
 }: Readonly<{
   onClose: () => void;
 }>) {
+  const router = useRouter();
   const { state, dispatch } = useDemoState();
+  const [mode, setMode] = useState<ImportMode>("fixture");
   const [phase, setPhase] = useState<ImportPhase>("idle");
   const [importedRequestId, setImportedRequestId] = useState<string | null>(
     null,
   );
+  const [senderName, setSenderName] = useState("");
+  const [senderEmail, setSenderEmail] = useState("");
+  const [subject, setSubject] = useState("");
+  const [body, setBody] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
   const processing = phase === "processing";
+
+  function selectMode(nextMode: ImportMode) {
+    if (processing) {
+      return;
+    }
+
+    setMode(nextMode);
+    setPhase("idle");
+    setImportedRequestId(null);
+    setErrorMessage("");
+  }
 
   async function importFixture() {
     setPhase("processing");
+    setErrorMessage("");
 
     try {
       await new Promise((resolve) =>
@@ -95,6 +121,90 @@ function ImportDialog({
       setImportedRequestId(result.request.id);
       setPhase(requestAlreadyExists ? "duplicate" : "success");
     } catch {
+      setErrorMessage(
+        "Fixture не удалось обработать. Повторите локальный импорт.",
+      );
+      setPhase("error");
+    }
+  }
+
+  async function recognizeManualEmail() {
+    const input = manualEmailInputSchema.safeParse({
+      senderName,
+      senderEmail,
+      subject,
+      body,
+    });
+
+    if (!input.success) {
+      setErrorMessage(
+        "Заполните отправителя, корректный email, тему и текст письма.",
+      );
+      setPhase("error");
+      return;
+    }
+
+    setPhase("processing");
+    setErrorMessage("");
+
+    try {
+      let response: Response;
+
+      try {
+        response = await fetch("/api/rfq/parse", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(input.data),
+        });
+      } catch {
+        throw new Error(
+          "Не удалось связаться с сервисом распознавания. Повторите попытку.",
+        );
+      }
+
+      let payload: unknown;
+
+      try {
+        payload = await response.json();
+      } catch {
+        throw new Error(
+          "Сервис распознавания вернул нечитаемый ответ. Повторите попытку.",
+        );
+      }
+
+      if (!response.ok) {
+        const apiError = rfqParseApiErrorSchema.safeParse(payload);
+        throw new Error(
+          apiError.success
+            ? apiError.data.error.message
+            : "Сервис распознавания вернул ошибку.",
+        );
+      }
+
+      const imported = manualRfqImportResultSchema.safeParse(payload);
+
+      if (!imported.success) {
+        throw new Error(
+          "Сервис вернул некорректную карточку. Повторите попытку.",
+        );
+      }
+
+      dispatch({
+        type: "import_request",
+        request: imported.data.result.request,
+        email: imported.data.email,
+      });
+      setImportedRequestId(imported.data.result.request.id);
+      setPhase("success");
+      router.push(`/requests/${imported.data.result.request.id}`);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Не удалось распознать письмо. Повторите попытку.",
+      );
       setPhase("error");
     }
   }
@@ -109,9 +219,11 @@ function ImportDialog({
       >
         <div className="import-dialog-header">
           <div>
-            <span className="section-kicker">Локальный сценарий</span>
+            <span className="section-kicker">Импорт RFQ</span>
             <h2 id="import-title">Импортировать новое письмо</h2>
-            <p>Файл не загружается: используется один фиксированный fixture.</p>
+            <p>
+              Выберите фиксированный fixture или распознайте вставленный текст.
+            </p>
           </div>
           <button
             type="button"
@@ -125,38 +237,117 @@ function ImportDialog({
           </button>
         </div>
 
-        <article className="email-fixture">
-          <div className="email-fixture-title">
-            <label>
-              <input type="radio" checked readOnly />
-              ООО «СтройПак» · запрос на упаковочные материалы
-            </label>
-            <span className="data-scope-badge">Демо-данные</span>
+        <div className="import-mode-switch" aria-label="Режим импорта">
+          <button
+            type="button"
+            className={mode === "fixture" ? "import-mode-active" : ""}
+            aria-pressed={mode === "fixture"}
+            onClick={() => selectMode("fixture")}
+            disabled={processing}
+          >
+            Демо-письмо
+          </button>
+          <button
+            type="button"
+            className={mode === "manual" ? "import-mode-active" : ""}
+            aria-pressed={mode === "manual"}
+            onClick={() => selectMode("manual")}
+            disabled={processing}
+          >
+            Вставить письмо
+          </button>
+        </div>
+
+        {mode === "fixture" ? (
+          <article className="email-fixture">
+            <div className="email-fixture-title">
+              <label>
+                <input type="radio" checked readOnly />
+                ООО «СтройПак» · запрос на упаковочные материалы
+              </label>
+              <span className="data-scope-badge">Демо-данные</span>
+            </div>
+            <dl className="email-fixture-meta">
+              <div>
+                <dt>Отправитель</dt>
+                <dd>
+                  {primaryMockEmail.fromName} · {primaryMockEmail.fromEmail}
+                </dd>
+              </div>
+              <div>
+                <dt>Текст</dt>
+                <dd>{primaryMockEmail.body}</dd>
+              </div>
+              <div>
+                <dt>Вложение</dt>
+                <dd>{primaryMockEmail.attachments[0]?.name}</dd>
+              </div>
+            </dl>
+          </article>
+        ) : (
+          <div className="manual-email-form">
+            <div className="manual-email-grid">
+              <label className="detail-field">
+                <span>Отправитель</span>
+                <input
+                  value={senderName}
+                  onChange={(event) => setSenderName(event.target.value)}
+                  disabled={processing}
+                  autoComplete="name"
+                  maxLength={160}
+                  required
+                />
+              </label>
+              <label className="detail-field">
+                <span>Email отправителя</span>
+                <input
+                  type="email"
+                  value={senderEmail}
+                  onChange={(event) => setSenderEmail(event.target.value)}
+                  disabled={processing}
+                  autoComplete="email"
+                  maxLength={320}
+                  required
+                />
+              </label>
+              <label className="detail-field manual-email-wide-field">
+                <span>Тема</span>
+                <input
+                  value={subject}
+                  onChange={(event) => setSubject(event.target.value)}
+                  disabled={processing}
+                  maxLength={300}
+                  required
+                />
+              </label>
+              <label className="detail-field manual-email-wide-field">
+                <span>Текст письма</span>
+                <textarea
+                  value={body}
+                  onChange={(event) => setBody(event.target.value)}
+                  disabled={processing}
+                  maxLength={20_000}
+                  rows={9}
+                  required
+                />
+              </label>
+            </div>
+            <p className="manual-email-notice">
+              Текст передаётся AI-провайдеру только для распознавания и не
+              сохраняется после обновления страницы. Не вставляйте секреты и
+              лишние персональные данные.
+            </p>
           </div>
-          <dl className="email-fixture-meta">
-            <div>
-              <dt>Отправитель</dt>
-              <dd>
-                {primaryMockEmail.fromName} · {primaryMockEmail.fromEmail}
-              </dd>
-            </div>
-            <div>
-              <dt>Текст</dt>
-              <dd>{primaryMockEmail.body}</dd>
-            </div>
-            <div>
-              <dt>Вложение</dt>
-              <dd>{primaryMockEmail.attachments[0]?.name}</dd>
-            </div>
-          </dl>
-        </article>
+        )}
 
         {phase === "processing" ? (
           <p className="import-feedback" role="status">
-            Разбираем письмо детерминированным mock parser…
+            {mode === "fixture"
+              ? "Разбираем письмо детерминированным mock parser…"
+              : "Распознаём письмо и проверяем структуру ответа…"}
           </p>
         ) : null}
-        {phase === "success" ? (
+        {phase === "success" && mode === "fixture" ? (
           <p className="import-feedback import-feedback-success" role="status">
             Карточка создана. Вторая позиция намеренно распознана как
             «20 упаковок».
@@ -169,7 +360,7 @@ function ImportDialog({
         ) : null}
         {phase === "error" ? (
           <p className="import-feedback import-feedback-error" role="alert">
-            Fixture не удалось обработать. Повторите локальный импорт.
+            {errorMessage}
           </p>
         ) : null}
 
@@ -182,7 +373,8 @@ function ImportDialog({
           >
             Отмена
           </button>
-          {(phase === "success" || phase === "duplicate") &&
+          {mode === "fixture" &&
+          (phase === "success" || phase === "duplicate") &&
           importedRequestId !== null ? (
             <Link
               href={`/requests/${importedRequestId}`}
@@ -194,10 +386,16 @@ function ImportDialog({
             <button
               type="button"
               className="primary-button"
-              onClick={importFixture}
+              onClick={
+                mode === "fixture" ? importFixture : recognizeManualEmail
+              }
               disabled={processing}
             >
-              {processing ? "Обрабатываем…" : "Запустить разбор"}
+              {processing
+                ? "Обрабатываем…"
+                : mode === "fixture"
+                  ? "Запустить разбор"
+                  : "Распознать запрос"}
             </button>
           )}
         </div>

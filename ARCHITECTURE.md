@@ -2,7 +2,10 @@
 
 ## 1. Архитектурная цель
 
-RFQ Desk — локальное интерактивное микро-демо одного процесса: тестовое письмо превращается в проверенную карточку RFQ с ответственным, deadline, локальным черновиком и follow-up. Архитектура оптимизирована для повторяемого walkthrough на синтетических данных, а не для SaaS, CRM или production-развёртывания.
+RFQ Desk — интерактивное микро-демо одного процесса: тестовое или вручную
+вставленное письмо превращается в проверенную карточку RFQ с ответственным,
+deadline, локальным черновиком и follow-up. Основной walkthrough остаётся
+детерминированным; ручной режим использует один узкий server-side AI-вызов.
 
 ## 2. Стек
 
@@ -12,9 +15,11 @@ RFQ Desk — локальное интерактивное микро-демо �
 - Zod как источник доменных и session-схем;
 - React Context + `useReducer` для состояния одной вкладки;
 - детерминированные TypeScript fixtures, mock parser и генератор черновика;
+- server-side Route Handler и прямой OpenRouter `fetch` для ручного текста;
 - Vitest для schema, domain, parser, selectors и reducer tests.
 
-Нет backend database, browser storage, auth, реальных API, email SDK, Redux или component library.
+Нет backend database, browser storage, auth, email SDK, Redux или component
+library. Единственный внешний API — AI-разбор вручную вставленного текста.
 
 ## 3. Runtime-модель
 
@@ -28,6 +33,8 @@ RFQ Desk — локальное интерактивное микро-демо �
 
 ```text
 app/
+  api/rfq/parse/
+    route.ts
   layout.tsx
   page.tsx
   requests/
@@ -52,6 +59,7 @@ lib/
   overview-selectors.ts
   sla.ts
   mock-parser.ts
+  ai-rfq-parser.ts
   draft-generator.ts
   demo-clock.ts
   demo-state.tsx
@@ -75,6 +83,7 @@ tests/
 - `RFQItem`: наименование, артикул, quantity, unit, notes и confidence.
 - `ParsingIssue`: missing/uncertain issue с `fieldPath` и признаком разрешения.
 - `RFQRequest`: источник, customer fields, позиции, workflow status, manager, deadline, delivery fields, follow-up и activity.
+- `RFQExtraction`: строгий structured-output контракт AI с missing fields и общей уверенностью.
 - `Manager`: идентификатор, имя, инициалы и active flag.
 - `ActivityLogEntry`: тип, время, описание и actor.
 - `ClarificationDraft`: request id, текст и детерминированные timestamps.
@@ -116,6 +125,15 @@ Reducer не выполняет сеть, не читает файлы и не �
 
 `RfqParser` принимает `MockEmail` и возвращает `RFQParseResult`. Единственный импортируемый fixture «СтройПак» всегда даёт один результат; вторая позиция намеренно распознаётся как `20 package`, а доставка остаётся неизвестной. Неизвестный fixture возвращает контролируемую ошибку.
 
+### AI parser
+
+`POST /api/rfq/parse` принимает только Zod-валидные поля вручную вставленного
+письма. Server-only helper вызывает OpenRouter со strict JSON Schema, повторно
+проверяет ответ через Zod и один раз преобразует `article/specification` в
+существующие `sku/notes`. Таймаут — 20 секунд; ошибки конфигурации, провайдера,
+таймаута и невалидного ответа нормализуются без передачи ключа, полного письма
+или provider payload в UI.
+
 ### Генератор черновика
 
 Чистая функция формирует редактируемый текст из контакта, позиций и открытых issues. Текст хранится отдельно от RFQ и никогда не отправляется.
@@ -128,6 +146,7 @@ Reducer не выполняет сеть, не читает файлы и не �
 
 - `/requests` — очередь, фильтры и локальный импорт;
 - `/requests/[requestId]` — simultaneous source/extraction view и workflow;
+- `POST /api/rfq/parse` — server-side AI-разбор вручную вставленного текста;
 - `/overdue` — запросы с нарушенным SLA;
 - `/analytics` — операционные показатели и полнота данных;
 - `/overview` — redirect на `/analytics` для совместимости;
@@ -139,9 +158,11 @@ Reducer не выполняет сеть, не читает файлы и не �
 
 Все действия явно названы как локальные. В интерфейсе нет цены, наличия, отправки email, реальной авторизации или сохранения в production.
 
-## 11. Будущая замена parser
+## 11. Parser boundary
 
-Если продуктовая гипотеза подтвердится, интерфейс `RfqParser` можно сохранить и заменить adapter через server-only Route Handler с валидацией существующей Zod-схемой. Provider SDK, secrets, upload/OCR pipeline, retries и database не реализованы и не входят в демо.
+Mock parser и AI parser сходятся в существующем `RFQParseResult` перед
+`DemoState`. Provider SDK, upload/OCR pipeline, retries, database и почтовый
+adapter не реализованы; ключ читается только серверным модулем из окружения.
 
 ## 12. Проверки
 

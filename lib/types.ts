@@ -7,6 +7,8 @@ import {
   confidenceSchema,
   demoStateSchema,
   managerSchema,
+  manualEmailInputSchema,
+  manualRfqImportResultSchema,
   missingFieldCodeSchema,
   missingFieldSchema,
   mockAttachmentSchema,
@@ -14,6 +16,11 @@ import {
   parsingIssueSchema,
   rfqCategorySchema,
   rfqItemSchema,
+  rfqExtractionItemSchema,
+  rfqExtractionMissingFieldSchema,
+  rfqExtractionSchema,
+  rfqParseApiErrorCodeSchema,
+  rfqParseApiErrorSchema,
   rfqParseResultSchema,
   rfqRequestSchema,
   rfqStatusSchema,
@@ -34,9 +41,22 @@ export type Manager = z.infer<typeof managerSchema>;
 export type RFQRequest = z.infer<typeof rfqRequestSchema>;
 export type MockAttachment = z.infer<typeof mockAttachmentSchema>;
 export type MockEmail = z.infer<typeof mockEmailSchema>;
+export type ManualEmailInput = z.infer<typeof manualEmailInputSchema>;
+export type RFQExtractionMissingField = z.infer<
+  typeof rfqExtractionMissingFieldSchema
+>;
+export type RFQExtractionItem = z.infer<typeof rfqExtractionItemSchema>;
+export type RFQExtraction = z.infer<typeof rfqExtractionSchema>;
 export type MissingFieldCode = z.infer<typeof missingFieldCodeSchema>;
 export type MissingField = z.infer<typeof missingFieldSchema>;
 export type RFQParseResult = z.infer<typeof rfqParseResultSchema>;
+export type ManualRfqImportResult = z.infer<
+  typeof manualRfqImportResultSchema
+>;
+export type RfqParseApiErrorCode = z.infer<
+  typeof rfqParseApiErrorCodeSchema
+>;
+export type RfqParseApiError = z.infer<typeof rfqParseApiErrorSchema>;
 export type SlaState = z.infer<typeof slaStateSchema>;
 export type SlaResult = z.infer<typeof slaResultSchema>;
 export type ClarificationDraft = z.infer<typeof clarificationDraftSchema>;

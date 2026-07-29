@@ -49,6 +49,7 @@ const STROYPAK_PARSE_RESULT = {
         confidence: "high",
       },
     ],
+    overallConfidence: "medium",
     deliveryDeadline: null,
     deliveryAddress: null,
     status: "needs_review",

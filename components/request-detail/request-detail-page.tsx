@@ -529,7 +529,18 @@ function ExtractionColumn({
             <span className="section-kicker">Результат извлечения</span>
             <h2>Компания и контакт</h2>
           </div>
-          <span className="local-save-note">Состояние демо-сессии</span>
+          {request.overallConfidence === null ? (
+            <span className="local-save-note">Состояние демо-сессии</span>
+          ) : (
+            <span
+              className={`confidence-chip confidence-${request.overallConfidence}`}
+            >
+              Общая уверенность:{" "}
+              {confidenceLabels[request.overallConfidence].toLocaleLowerCase(
+                "ru-RU",
+              )}
+            </span>
+          )}
         </div>
 
         <div className="local-form-note" role="note">
@@ -1119,7 +1130,9 @@ export function RequestDetailPage({ requestId }: RequestDetailPageProps) {
         </div>
         <div className="detail-heading-badges">
           <StatusBadge status={effectiveStatus} />
-          <span className="data-scope-badge">Синтетические данные</span>
+          <span className="data-scope-badge">
+            {email.isSynthetic ? "Синтетические данные" : "Вставлено вручную"}
+          </span>
         </div>
       </header>
 

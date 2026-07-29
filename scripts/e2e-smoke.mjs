@@ -311,6 +311,33 @@ async function selectByLabel(evaluate, labelText, value, occurrence = 0) {
   assert(changed, `Select not found for label "${labelText}"`);
 }
 
+async function fillByLabel(evaluate, labelText, value) {
+  const changed = await evaluate(`(() => {
+    const label = [...document.querySelectorAll("label")].find((candidate) => {
+      const labelSpan = candidate.querySelector(":scope > span");
+      return labelSpan?.textContent?.trim() === ${JSON.stringify(labelText)};
+    });
+    const field = label?.querySelector("input, textarea");
+    if (
+      !(field instanceof HTMLInputElement) &&
+      !(field instanceof HTMLTextAreaElement)
+    ) {
+      return false;
+    }
+    const prototype =
+      field instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+    if (setter === undefined) return false;
+    setter.call(field, ${JSON.stringify(value)});
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    return true;
+  })()`);
+
+  assert(changed, `Field not found for label "${labelText}"`);
+}
+
 async function stopProcess(processHandle) {
   if (processHandle === null || processHandle.exitCode !== null) {
     return;
@@ -349,7 +376,11 @@ async function run() {
       ],
       {
         cwd: projectRoot,
-        env: { ...process.env, NODE_ENV: "production" },
+        env: {
+          ...process.env,
+          NODE_ENV: "production",
+          OPENROUTER_API_KEY: "",
+        },
         stdio: ["ignore", "pipe", "pipe"],
       },
     );
@@ -434,6 +465,46 @@ async function run() {
       `document.querySelector('[role="dialog"]') !== null`,
       "import dialog",
     );
+    await clickByText(client.evaluate, "button", "Вставить письмо");
+    assert(
+      await client.evaluate(
+        `[...document.querySelectorAll("label > span")]
+          .map((element) => element.textContent?.trim())
+          .filter((text) =>
+            ["Отправитель", "Email отправителя", "Тема", "Текст письма"].includes(text)
+          ).length === 4`,
+      ),
+      "The manual email form must expose all four fields",
+    );
+    await clickByText(client.evaluate, "button", "Распознать запрос");
+    await waitFor(
+      client.evaluate,
+      `document.body.innerText.includes(
+        "Заполните отправителя, корректный email, тему и текст письма."
+      )`,
+      "client-side manual email validation",
+    );
+    await fillByLabel(client.evaluate, "Отправитель", "Ирина Волкова");
+    await fillByLabel(
+      client.evaluate,
+      "Email отправителя",
+      "i.volkova@example.by",
+    );
+    await fillByLabel(client.evaluate, "Тема", "Тестовый запрос");
+    await fillByLabel(
+      client.evaluate,
+      "Текст письма",
+      "Нужно 12 рулонов стрейч-плёнки для тестового RFQ.",
+    );
+    await clickByText(client.evaluate, "button", "Распознать запрос");
+    await waitFor(
+      client.evaluate,
+      `document.body.innerText.includes(
+        "AI-парсинг не настроен: отсутствует серверный API-ключ."
+      )`,
+      "safe missing configuration error",
+    );
+    await clickByText(client.evaluate, "button", "Демо-письмо");
     await clickByText(client.evaluate, "button", "Запустить разбор");
     await waitFor(
       client.evaluate,
@@ -542,6 +613,8 @@ async function run() {
           correctedUnit: "roll",
           assignedManager: "Ирина Соколова",
           updatedStatus: "В работе",
+          manualModeValidated: true,
+          missingKeyErrorVisible: true,
           draftGenerated: true,
           deterministicReceivedAt: "25 июл., 15:20",
           consoleErrors: client.runtimeErrors.length,
