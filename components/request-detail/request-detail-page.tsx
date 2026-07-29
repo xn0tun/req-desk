@@ -1,13 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { DEMO_NOW, DEMO_TIME_ZONE, getDemoNow } from "../../lib/demo-clock";
 import { useDemoState } from "../../lib/demo-state";
+import { formatRussianDateTime } from "../../lib/date-format";
 import { generateClarificationDraft } from "../../lib/draft-generator";
 import { rfqUnitLabels } from "../../lib/labels";
+import {
+  assignManager,
+  AUTO_ASSIGNMENT_ACTIVITY_PREFIX,
+} from "../../lib/manager-assignment";
 import {
   canConfirmRequest,
   getBlockingParsingIssues,
@@ -77,23 +81,6 @@ const confidenceLabels = {
   medium: "Средняя",
   low: "Низкая",
 } satisfies Record<Confidence, string>;
-
-const dateTimeFormatter = new Intl.DateTimeFormat("ru-RU", {
-  timeZone: DEMO_TIME_ZONE,
-  day: "2-digit",
-  month: "long",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-});
-
-const activityFormatter = new Intl.DateTimeFormat("ru-RU", {
-  timeZone: DEMO_TIME_ZONE,
-  day: "2-digit",
-  month: "short",
-  hour: "2-digit",
-  minute: "2-digit",
-});
 
 function toItemDraft(item: RFQItem): ItemDraft {
   return {
@@ -277,7 +264,11 @@ function SourceColumn({
             <dt>Дата</dt>
             <dd>
               <time dateTime={email.receivedAt}>
-                {dateTimeFormatter.format(new Date(email.receivedAt))}
+                {formatRussianDateTime(email.receivedAt, {
+                  timeZone: DEMO_TIME_ZONE,
+                  month: "long",
+                  year: true,
+                })}
               </time>
             </dd>
           </div>
@@ -313,7 +304,6 @@ function ExtractionColumn({
   email: MockEmail;
 }>) {
   const { state, dispatch } = useDemoState();
-  const router = useRouter();
   const existingDraft = state.drafts.find(
     (candidate) => candidate.requestId === request.id,
   );
@@ -362,6 +352,17 @@ function ExtractionColumn({
   const followUpDate = fromDateTimeLocal(followUpAt);
   const followUpValid =
     followUpDate !== null && followUpNote.trim().length > 0;
+  const latestAssignmentActivity = [...request.activities]
+    .reverse()
+    .find((activity) => activity.type === "assigned");
+  const autoAssignmentReason =
+    latestAssignmentActivity?.description.startsWith(
+      AUTO_ASSIGNMENT_ACTIVITY_PREFIX,
+    ) === true
+      ? latestAssignmentActivity.description.slice(
+          AUTO_ASSIGNMENT_ACTIVITY_PREFIX.length,
+        )
+      : null;
 
   function saveCandidate(
     nextFields: FormFields,
@@ -433,8 +434,34 @@ function ExtractionColumn({
       return;
     }
 
-    dispatch({ type: "confirm_request", request: localRequest });
-    router.replace(`/requests/${localRequest.id}`);
+    const assignmentResult = assignManager(
+      localRequest,
+      state.requests,
+      state.managers,
+    );
+    const savedManagerId =
+      localRequest.managerId ?? assignmentResult.managerId;
+    const requestToConfirm = rfqRequestSchema.parse({
+      ...localRequest,
+      managerId: savedManagerId,
+    });
+
+    if (managerId.length === 0 && savedManagerId !== null) {
+      setManagerId(savedManagerId);
+    }
+
+    console.log({
+      requestId: localRequest.id,
+      previousManagerId: localRequest.managerId,
+      assignmentResult,
+      savedManagerId,
+    });
+
+    dispatch({
+      type: "confirm_request",
+      request: requestToConfirm,
+      assignmentResult,
+    });
   }
 
   function updateDraft(value: string) {
@@ -717,7 +744,6 @@ function ExtractionColumn({
             <span>Менеджер</span>
             <select
               value={managerId}
-              aria-invalid={!confirmed && managerId.length === 0}
               onChange={(event) => {
                 const value = event.target.value;
                 const manager = state.managers.find(
@@ -743,8 +769,14 @@ function ExtractionColumn({
                 </option>
               ))}
             </select>
-            {!confirmed && managerId.length === 0 ? (
-              <small className="field-error">Назначьте менеджера</small>
+            {autoAssignmentReason !== null ? (
+              <small className="stage-note">
+                Автоназначение: {autoAssignmentReason}
+              </small>
+            ) : !confirmed && managerId.length === 0 ? (
+              <small className="stage-note">
+                При подтверждении назначится автоматически
+              </small>
             ) : null}
           </label>
           <label className="detail-field">
@@ -1013,7 +1045,10 @@ function ExtractionColumn({
               <div>
                 <strong>{activity.description}</strong>
                 <time dateTime={activity.createdAt}>
-                  {activityFormatter.format(new Date(activity.createdAt))}
+                  {formatRussianDateTime(activity.createdAt, {
+                    timeZone: DEMO_TIME_ZONE,
+                    month: "short",
+                  })}
                 </time>
               </div>
             </li>

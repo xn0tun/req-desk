@@ -196,6 +196,17 @@ function createCdpClient(webSocketUrl) {
     }
 
     if (
+      message.method === "Runtime.consoleAPICalled" &&
+      message.params.type === "error"
+    ) {
+      runtimeErrors.push(
+        message.params.args
+          .map((argument) => argument.value ?? argument.description ?? "")
+          .join(" "),
+      );
+    }
+
+    if (
       message.method === "Network.loadingFailed" &&
       message.params.canceled !== true
     ) {
@@ -400,6 +411,18 @@ async function run() {
       ),
       "The initial queue must contain four requests",
     );
+    const receivedAtTexts = await client.evaluate(
+      `[...document.querySelectorAll("time.received-at")]
+        .map((element) => element.textContent?.trim() ?? "")`,
+    );
+    assert(
+      receivedAtTexts.includes("25 июл., 15:20"),
+      `The deterministic received date was not rendered: ${receivedAtTexts.join(" | ")}`,
+    );
+    assert(
+      !receivedAtTexts.some((text) => text.includes("июля")),
+      `A locale-dependent received date was rendered: ${receivedAtTexts.join(" | ")}`,
+    );
 
     await clickByText(
       client.evaluate,
@@ -432,11 +455,6 @@ async function run() {
       "The parser must intentionally extract the second unit as package",
     );
     await selectByLabel(client.evaluate, "Ед. изм.", "roll", 1);
-    await selectByLabel(
-      client.evaluate,
-      "Менеджер",
-      "manager-irina-sokolova",
-    );
     await selectByLabel(client.evaluate, "SLA", "4h");
     await waitFor(
       client.evaluate,
@@ -450,6 +468,22 @@ async function run() {
       client.evaluate,
       `document.body.innerText.includes("Запрос принят в работу")`,
       "confirmed state",
+    );
+    assert(
+      await client.evaluate(
+        `document.querySelector('select[value="manager-irina-sokolova"]') !== null ||
+          [...document.querySelectorAll("label")].some((label) =>
+            label.textContent?.includes("Менеджер") &&
+            label.querySelector("select")?.value === "manager-irina-sokolova"
+          )`,
+      ),
+      "The manager must be assigned automatically",
+    );
+    assert(
+      await client.evaluate(
+        `document.body.innerText.includes("Автоназначение: Категория «Гофроупаковка»")`,
+      ),
+      "The automatic assignment reason was not shown",
     );
     await clickByText(client.evaluate, "button", "Создать черновик");
     await waitFor(
@@ -509,6 +543,7 @@ async function run() {
           assignedManager: "Ирина Соколова",
           updatedStatus: "В работе",
           draftGenerated: true,
+          deterministicReceivedAt: "25 июл., 15:20",
           consoleErrors: client.runtimeErrors.length,
           failedRequests: client.failedRequests.length,
         },

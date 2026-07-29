@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 
 import { DEMO_TIME_ZONE, getDemoNow } from "../../lib/demo-clock";
 import { useDemoState } from "../../lib/demo-state";
+import { formatRussianDateTime } from "../../lib/date-format";
 import { primaryMockEmail } from "../../lib/fixtures/emails";
 import { rfqStatusLabels } from "../../lib/labels";
 import { mockRfqParser } from "../../lib/mock-parser";
@@ -31,22 +32,6 @@ type ImportPhase = "idle" | "processing" | "success" | "duplicate" | "error";
 
 const STATUS_OPTIONS = Object.keys(rfqStatusLabels) as RFQStatus[];
 const MOCK_IMPORT_DELAY_MS = 1_000;
-
-const receivedAtFormatter = new Intl.DateTimeFormat("ru-RU", {
-  timeZone: DEMO_TIME_ZONE,
-  day: "2-digit",
-  month: "short",
-  hour: "2-digit",
-  minute: "2-digit",
-});
-
-const followUpFormatter = new Intl.DateTimeFormat("ru-RU", {
-  timeZone: DEMO_TIME_ZONE,
-  day: "2-digit",
-  month: "short",
-  hour: "2-digit",
-  minute: "2-digit",
-});
 
 function formatItemCount(count: number): string {
   const lastTwoDigits = count % 100;
@@ -568,7 +553,10 @@ export function RequestQueuePage() {
                     </td>
                     <td>
                       <time className="received-at" dateTime={request.receivedAt}>
-                        {receivedAtFormatter.format(new Date(request.receivedAt))}
+                        {formatRussianDateTime(request.receivedAt, {
+                          timeZone: DEMO_TIME_ZONE,
+                          month: "short",
+                        })}
                       </time>
                     </td>
                     <td>
@@ -581,8 +569,12 @@ export function RequestQueuePage() {
                       ) : hasNextStep(request) ? (
                         <span className="next-step-cell">
                           <time dateTime={request.nextFollowUpAt ?? undefined}>
-                            {followUpFormatter.format(
-                              new Date(request.nextFollowUpAt ?? ""),
+                            {formatRussianDateTime(
+                              request.nextFollowUpAt ?? "",
+                              {
+                                timeZone: DEMO_TIME_ZONE,
+                                month: "short",
+                              },
                             )}
                           </time>
                           <span title={request.nextFollowUpNote ?? undefined}>

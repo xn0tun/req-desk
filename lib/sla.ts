@@ -1,3 +1,4 @@
+import { getCalendarDateKey } from "./date-format";
 import { slaStateLabels } from "./labels";
 import { slaResultSchema } from "./schemas";
 import type { RFQRequest, SlaResult } from "./types";
@@ -8,25 +9,6 @@ function assertValidDate(value: Date, name: string): void {
   if (Number.isNaN(value.getTime())) {
     throw new RangeError(`${name} must be a valid Date`);
   }
-}
-
-function getCalendarDateKey(value: Date, timeZone: string): string {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(value);
-
-  const year = parts.find((part) => part.type === "year")?.value;
-  const month = parts.find((part) => part.type === "month")?.value;
-  const day = parts.find((part) => part.type === "day")?.value;
-
-  if (year === undefined || month === undefined || day === undefined) {
-    throw new RangeError("Could not derive a calendar date");
-  }
-
-  return `${year}-${month}-${day}`;
 }
 
 export function isRequestOverdue(

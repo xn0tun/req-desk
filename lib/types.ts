@@ -12,6 +12,7 @@ import {
   mockAttachmentSchema,
   mockEmailSchema,
   parsingIssueSchema,
+  rfqCategorySchema,
   rfqItemSchema,
   rfqParseResultSchema,
   rfqRequestSchema,
@@ -24,6 +25,7 @@ import {
 export type RFQStatus = z.infer<typeof rfqStatusSchema>;
 export type RFQUnit = z.infer<typeof rfqUnitSchema>;
 export type Confidence = z.infer<typeof confidenceSchema>;
+export type RFQCategory = z.infer<typeof rfqCategorySchema>;
 export type ActivityType = z.infer<typeof activityTypeSchema>;
 export type ParsingIssue = z.infer<typeof parsingIssueSchema>;
 export type ActivityLogEntry = z.infer<typeof activityLogEntrySchema>;

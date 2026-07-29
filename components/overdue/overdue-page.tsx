@@ -5,16 +5,9 @@ import { useMemo } from "react";
 
 import { DEMO_TIME_ZONE, getDemoNow } from "../../lib/demo-clock";
 import { useDemoState } from "../../lib/demo-state";
+import { formatRussianDateTime } from "../../lib/date-format";
 import { getOverdueRequests } from "../../lib/overview-selectors";
 import { getRequestSubject } from "../../lib/request-selectors";
-
-const dateFormatter = new Intl.DateTimeFormat("ru-RU", {
-  timeZone: DEMO_TIME_ZONE,
-  day: "2-digit",
-  month: "short",
-  hour: "2-digit",
-  minute: "2-digit",
-});
 
 function formatOverdueDuration(durationMs: number): string {
   const totalHours = Math.max(0, Math.floor(durationMs / 3_600_000));
@@ -128,10 +121,12 @@ export function OverduePage() {
                       </td>
                       <td>
                         <time dateTime={request.responseDeadline ?? undefined}>
-                          {dateFormatter.format(
-                            new Date(
-                              request.responseDeadline ?? request.receivedAt,
-                            ),
+                          {formatRussianDateTime(
+                            request.responseDeadline ?? request.receivedAt,
+                            {
+                              timeZone: DEMO_TIME_ZONE,
+                              month: "short",
+                            },
                           )}
                         </time>
                       </td>
@@ -157,9 +152,10 @@ export function OverduePage() {
                           <span className="overdue-next-step">
                             <strong>{request.nextFollowUpNote}</strong>
                             <time dateTime={request.nextFollowUpAt}>
-                              {dateFormatter.format(
-                                new Date(request.nextFollowUpAt),
-                              )}
+                              {formatRussianDateTime(request.nextFollowUpAt, {
+                                timeZone: DEMO_TIME_ZONE,
+                                month: "short",
+                              })}
                             </time>
                           </span>
                         )}

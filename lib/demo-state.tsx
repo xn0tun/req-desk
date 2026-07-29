@@ -13,6 +13,11 @@ import { DEMO_NOW } from "./demo-clock";
 import { seedRequestEmails } from "./fixtures/emails";
 import { demoManagers } from "./fixtures/managers";
 import { initialRequests } from "./fixtures/requests";
+import {
+  assignManager,
+  AUTO_ASSIGNMENT_ACTIVITY_PREFIX,
+  type ManagerAssignmentResult,
+} from "./manager-assignment";
 import { canConfirmRequest } from "./request-rules";
 import {
   clarificationDraftSchema,
@@ -48,6 +53,7 @@ export type DemoAction =
   | Readonly<{
       type: "confirm_request";
       request: RFQRequest;
+      assignmentResult?: ManagerAssignmentResult;
     }>
   | Readonly<{
       type: "save_draft";
@@ -183,22 +189,40 @@ export function demoReducer(
         return state;
       }
 
-      if (!canConfirmRequest(request)) {
+      const assignment =
+        action.assignmentResult ??
+        assignManager(request, state.requests, state.managers);
+      let requestToConfirm = rfqRequestSchema.parse({
+        ...request,
+        managerId: request.managerId ?? assignment.managerId,
+      });
+
+      if (!canConfirmRequest(requestToConfirm)) {
         return state;
+      }
+
+      if (
+        assignment.matchedRule !== "manual_assignment_preserved"
+      ) {
+        requestToConfirm = appendActivity(requestToConfirm, {
+          type: "assigned",
+          description: `${AUTO_ASSIGNMENT_ACTIVITY_PREFIX}${assignment.reason}`,
+          actorManagerId: assignment.managerId,
+        });
       }
 
       return upsertRequest(
         state,
         appendActivity(
           rfqRequestSchema.parse({
-            ...request,
+            ...requestToConfirm,
             status: "in_progress",
             updatedAt: DEMO_NOW,
           }),
           {
             type: "status_changed",
             description: "Запрос подтверждён и принят в работу",
-            actorManagerId: request.managerId,
+            actorManagerId: requestToConfirm.managerId,
           },
         ),
       );

@@ -84,9 +84,6 @@ export function getConfirmationMissingFields(
   if (!hasCompleteItems(request)) {
     missing.push("items");
   }
-  if (request.managerId === null) {
-    missing.push("manager");
-  }
   if (request.responseDeadline === null) {
     missing.push("response_deadline");
   }

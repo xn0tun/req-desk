@@ -7,8 +7,12 @@ import {
 } from "../../lib/demo-state";
 import { generateClarificationDraft } from "../../lib/draft-generator";
 import { primaryMockEmail } from "../../lib/fixtures/emails";
+import { AUTO_ASSIGNMENT_ACTIVITY_PREFIX } from "../../lib/manager-assignment";
 import { parseMockEmail } from "../../lib/mock-parser";
-import { rfqRequestSchema } from "../../lib/schemas";
+import {
+  demoStateSchema,
+  rfqRequestSchema,
+} from "../../lib/schemas";
 import type { DemoState, RFQRequest } from "../../lib/types";
 
 async function makeConfirmableRequest(): Promise<RFQRequest> {
@@ -127,7 +131,6 @@ describe("demoReducer", () => {
           index === 0 ? { ...item, quantity: null } : item,
         ),
       }),
-      rfqRequestSchema.parse({ ...request, managerId: null }),
       rfqRequestSchema.parse({ ...request, responseDeadline: null }),
     ];
 
@@ -190,6 +193,26 @@ describe("demoReducer", () => {
     });
   });
 
+  it("не меняет менеджера, выбранного вручную", async () => {
+    const request = rfqRequestSchema.parse({
+      ...(await makeConfirmableRequest()),
+      managerId: "manager-anna-kuznetsova",
+    });
+    const imported = importRequest(createInitialDemoState(), request);
+    const result = demoReducer(imported, {
+      type: "confirm_request",
+      request,
+    });
+    const confirmed = result.requests.find(
+      (candidate) => candidate.id === request.id,
+    );
+
+    expect(confirmed).toMatchObject({
+      managerId: "manager-anna-kuznetsova",
+      status: "in_progress",
+    });
+  });
+
   it("добавляет одно событие подтверждения в историю", async () => {
     const request = await makeConfirmableRequest();
     const imported = importRequest(createInitialDemoState(), request);
@@ -212,11 +235,39 @@ describe("demoReducer", () => {
     );
   });
 
-  it("не создаёт RFQ и событие повторно при повторном подтверждении", async () => {
-    const request = await makeConfirmableRequest();
+  it("назначает подходящего менеджера RFQ без managerId при подтверждении", async () => {
+    const request = rfqRequestSchema.parse({
+      ...(await makeConfirmableRequest()),
+      managerId: null,
+    });
+    const imported = importRequest(createInitialDemoState(), request);
+    const result = demoReducer(imported, {
+      type: "confirm_request",
+      request,
+    });
+    const confirmed = result.requests.find(
+      (candidate) => candidate.id === request.id,
+    );
+    const automaticAssignmentEvents = confirmed?.activities.filter(
+      (activity) =>
+        activity.type === "assigned" &&
+        activity.description.startsWith(AUTO_ASSIGNMENT_ACTIVITY_PREFIX),
+    );
+
+    expect(confirmed).toMatchObject({
+      managerId: "manager-irina-sokolova",
+      status: "in_progress",
+    });
+    expect(automaticAssignmentEvents).toHaveLength(1);
+  });
+
+  it("не назначает менеджера и не подтверждает RFQ повторно", async () => {
+    const request = rfqRequestSchema.parse({
+      ...(await makeConfirmableRequest()),
+      managerId: null,
+    });
     let state = importRequest(createInitialDemoState(), request);
     state = demoReducer(state, { type: "confirm_request", request });
-
     const afterFirstConfirmation = state;
     state = demoReducer(state, { type: "confirm_request", request });
     const matchingRequests = state.requests.filter(
@@ -227,10 +278,52 @@ describe("demoReducer", () => {
         activity.type === "status_changed" &&
         activity.description === "Запрос подтверждён и принят в работу",
     );
+    const automaticAssignmentEvents = matchingRequests[0]?.activities.filter(
+      (activity) =>
+        activity.type === "assigned" &&
+        activity.description.startsWith(AUTO_ASSIGNMENT_ACTIVITY_PREFIX),
+    );
 
     expect(state).toBe(afterFirstConfirmation);
     expect(matchingRequests).toHaveLength(1);
+    expect(matchingRequests[0]?.managerId).toBe("manager-irina-sokolova");
+    expect(automaticAssignmentEvents).toHaveLength(1);
     expect(confirmationEvents).toHaveLength(1);
+  });
+
+  it("подтверждает RFQ без ответственного, когда кандидатов нет", async () => {
+    const request = rfqRequestSchema.parse({
+      ...(await makeConfirmableRequest()),
+      managerId: null,
+    });
+    const initial = demoStateSchema.parse({
+      ...createInitialDemoState(),
+      managers: createInitialDemoState().managers.map((manager) => ({
+        ...manager,
+        active: false,
+      })),
+    });
+    const imported = importRequest(initial, request);
+    const result = demoReducer(imported, {
+      type: "confirm_request",
+      request,
+    });
+    const confirmed = result.requests.find(
+      (candidate) => candidate.id === request.id,
+    );
+
+    expect(confirmed).toMatchObject({
+      managerId: null,
+      status: "in_progress",
+    });
+    expect(
+      confirmed?.activities.some(
+        (activity) =>
+          activity.type === "assigned" &&
+          activity.description ===
+            `${AUTO_ASSIGNMENT_ACTIVITY_PREFIX}Нет доступного менеджера для категории «Гофроупаковка»`,
+      ),
+    ).toBe(true);
   });
 
   it("игнорирует неполный follow-up", () => {

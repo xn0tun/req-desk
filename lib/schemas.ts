@@ -27,6 +27,14 @@ export const rfqUnitSchema = z.enum([
 
 export const confidenceSchema = z.enum(["high", "medium", "low"]);
 
+export const rfqCategorySchema = z.enum([
+  "corrugated_packaging",
+  "film",
+  "adhesive_tape",
+  "protective_packaging",
+  "general_packaging",
+]);
+
 export const activityTypeSchema = z.enum([
   "created",
   "parsed",
@@ -76,6 +84,8 @@ export const managerSchema = z
     name: requiredTextSchema,
     initials: z.string().trim().min(2).max(3),
     active: z.boolean(),
+    categories: z.array(rfqCategorySchema).min(1),
+    maxLoad: z.number().int().positive(),
   })
   .strict();
 

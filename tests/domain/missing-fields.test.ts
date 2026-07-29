@@ -41,7 +41,7 @@ describe("missing fields", () => {
     expect(isRequestComplete(completedSourceData)).toBe(true);
   });
 
-  it("keeps internal assignment requirements separate", async () => {
+  it("keeps the response deadline requirement separate", async () => {
     const { request } = await parseMockEmail(primaryMockEmail);
     const completedSourceData = rfqRequestSchema.parse({
       ...request,
@@ -51,10 +51,6 @@ describe("missing fields", () => {
 
     expect(getConfirmationMissingFields(completedSourceData)).toEqual([
       {
-        code: "manager",
-        label: "Ответственный менеджер",
-      },
-      {
         code: "response_deadline",
         label: "Срок ответа",
       },
@@ -63,18 +59,19 @@ describe("missing fields", () => {
 
   it("does not make delivery questions blockers for confirmation", async () => {
     const { request } = await parseMockEmail(primaryMockEmail);
-    const assigned = rfqRequestSchema.parse({
+    const readyForAutomaticAssignment = rfqRequestSchema.parse({
       ...request,
-      managerId: "manager-irina-sokolova",
       responseDeadline: "2026-07-27T16:00:00+03:00",
       issues: request.issues.map((issue) =>
         issue.kind === "uncertain" ? { ...issue, resolved: true } : issue,
       ),
     });
 
-    expect(getMissingFields(assigned)).toHaveLength(2);
-    expect(getConfirmationMissingFields(assigned)).toEqual([]);
-    expect(canConfirmRequest(assigned)).toBe(true);
+    expect(getMissingFields(readyForAutomaticAssignment)).toHaveLength(2);
+    expect(getConfirmationMissingFields(readyForAutomaticAssignment)).toEqual(
+      [],
+    );
+    expect(canConfirmRequest(readyForAutomaticAssignment)).toBe(true);
   });
 
   it("recognizes a complete next step only when date and note exist", async () => {
