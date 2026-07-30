@@ -77,6 +77,7 @@ describe("AI RFQ parser", () => {
     });
 
     expect(imported.email).toMatchObject({
+      source: "manual",
       subject: input.subject,
       fromEmail: input.senderEmail,
       body: input.body,

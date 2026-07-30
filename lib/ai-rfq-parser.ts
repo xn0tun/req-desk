@@ -10,8 +10,10 @@ import {
   rfqRequestSchema,
 } from "./schemas";
 import type {
+  EmailSource,
   ManualEmailInput,
   ManualRfqImportResult,
+  MockAttachment,
   ParsingIssue,
   RFQExtraction,
 } from "./types";
@@ -74,6 +76,22 @@ type ParserOptions = Readonly<{
   model?: string;
   timeoutMs?: number;
   fetcher?: typeof fetch;
+}>;
+
+export type EmailRfqImportMetadata = Readonly<{
+  messageId: string;
+  requestId: string;
+  fixtureId: string;
+  source: EmailSource;
+  receivedAt: string;
+  subject: string;
+  fromName: string;
+  fromEmail: string;
+  body: string;
+  attachments: readonly MockAttachment[];
+  isSynthetic: boolean;
+  createdDescription: string;
+  parsedDescription: string;
 }>;
 
 function getStableFingerprint(input: ManualEmailInput): string {
@@ -154,9 +172,10 @@ function createParsingIssues(
   return issues;
 }
 
-export function buildManualRfqImport(
+export function buildEmailRfqImport(
   rawInput: ManualEmailInput,
   rawExtraction: RFQExtraction,
+  metadata: EmailRfqImportMetadata,
 ): ManualRfqImportResult {
   const input = manualEmailInputSchema.parse(rawInput);
   const extraction = rfqExtractionSchema.parse(rawExtraction);
@@ -168,9 +187,8 @@ export function buildManualRfqImport(
     );
   }
 
-  const fingerprint = getStableFingerprint(input);
-  const messageId = `message-ai-${fingerprint}`;
-  const requestId = `rfq-ai-${fingerprint}`;
+  const messageId = metadata.messageId;
+  const requestId = metadata.requestId;
   const issues = createParsingIssues(requestId, extraction);
 
   const request = rfqRequestSchema.parse({
@@ -194,7 +212,7 @@ export function buildManualRfqImport(
     deliveryAddress: null,
     status: "needs_review",
     managerId: null,
-    receivedAt: DEMO_NOW,
+    receivedAt: metadata.receivedAt,
     responseDeadline: null,
     nextFollowUpAt: null,
     nextFollowUpNote: null,
@@ -203,35 +221,60 @@ export function buildManualRfqImport(
       {
         id: `activity-${requestId}-created`,
         type: "created",
-        createdAt: DEMO_NOW,
-        description: "Запрос создан из вручную вставленного письма",
+        createdAt: metadata.receivedAt,
+        description: metadata.createdDescription,
         actorManagerId: null,
       },
       {
         id: `activity-${requestId}-parsed`,
         type: "parsed",
-        createdAt: DEMO_NOW,
-        description: "Данные извлечены AI-парсером и проверены Zod",
+        createdAt: metadata.receivedAt,
+        description: metadata.parsedDescription,
         actorManagerId: null,
       },
     ],
-    createdAt: DEMO_NOW,
-    updatedAt: DEMO_NOW,
+    createdAt: metadata.receivedAt,
+    updatedAt: metadata.receivedAt,
   });
 
   return manualRfqImportResultSchema.parse({
     email: {
       id: messageId,
-      fixtureId: `manual-ai-${fingerprint}`,
-      subject: input.subject,
-      fromName: input.senderName,
-      fromEmail: input.senderEmail,
-      receivedAt: DEMO_NOW,
-      body: input.body,
-      attachments: [],
-      isSynthetic: false,
+      fixtureId: metadata.fixtureId,
+      source: metadata.source,
+      subject: metadata.subject,
+      fromName: metadata.fromName,
+      fromEmail: metadata.fromEmail,
+      receivedAt: metadata.receivedAt,
+      body: metadata.body,
+      attachments: metadata.attachments,
+      isSynthetic: metadata.isSynthetic,
     },
     result: { request },
+  });
+}
+
+export function buildManualRfqImport(
+  rawInput: ManualEmailInput,
+  rawExtraction: RFQExtraction,
+): ManualRfqImportResult {
+  const input = manualEmailInputSchema.parse(rawInput);
+  const fingerprint = getStableFingerprint(input);
+
+  return buildEmailRfqImport(input, rawExtraction, {
+    messageId: `message-ai-${fingerprint}`,
+    requestId: `rfq-ai-${fingerprint}`,
+    fixtureId: `manual-ai-${fingerprint}`,
+    source: "manual",
+    receivedAt: DEMO_NOW,
+    subject: input.subject,
+    fromName: input.senderName,
+    fromEmail: input.senderEmail,
+    body: input.body,
+    attachments: [],
+    isSynthetic: false,
+    createdDescription: "Запрос создан из вручную вставленного письма",
+    parsedDescription: "Данные извлечены AI-парсером и проверены Zod",
   });
 }
 
@@ -259,10 +302,10 @@ function parseProviderContent(content: string): RFQExtraction {
   return extraction.data;
 }
 
-export async function parseManualEmailWithOpenRouter(
+export async function extractRfqWithOpenRouter(
   rawInput: ManualEmailInput,
   options: ParserOptions = {},
-): Promise<ManualRfqImportResult> {
+): Promise<RFQExtraction> {
   const input = manualEmailInputSchema.parse(rawInput);
   const apiKey = (options.apiKey ?? process.env.OPENROUTER_API_KEY)?.trim();
   const model =
@@ -384,5 +427,15 @@ export async function parseManualEmailWithOpenRouter(
     );
   }
 
-  return buildManualRfqImport(input, parseProviderContent(choice.message.content));
+  return parseProviderContent(choice.message.content);
+}
+
+export async function parseManualEmailWithOpenRouter(
+  rawInput: ManualEmailInput,
+  options: ParserOptions = {},
+): Promise<ManualRfqImportResult> {
+  const input = manualEmailInputSchema.parse(rawInput);
+  const extraction = await extractRfqWithOpenRouter(input, options);
+
+  return buildManualRfqImport(input, extraction);
 }

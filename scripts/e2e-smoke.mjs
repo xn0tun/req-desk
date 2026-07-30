@@ -380,6 +380,10 @@ async function run() {
           ...process.env,
           NODE_ENV: "production",
           OPENROUTER_API_KEY: "",
+          GMAIL_CLIENT_ID: "",
+          GMAIL_CLIENT_SECRET: "",
+          GMAIL_REFRESH_TOKEN: "",
+          GMAIL_USER_EMAIL: "",
         },
         stdio: ["ignore", "pipe", "pipe"],
       },
@@ -453,6 +457,15 @@ async function run() {
     assert(
       !receivedAtTexts.some((text) => text.includes("июля")),
       `A locale-dependent received date was rendered: ${receivedAtTexts.join(" | ")}`,
+    );
+
+    await clickByText(client.evaluate, "button", "Проверить почту");
+    await waitFor(
+      client.evaluate,
+      `document.body.innerText.includes(
+        "Gmail не настроен. Добавьте серверные OAuth-переменные окружения."
+      )`,
+      "safe missing Gmail configuration error",
     );
 
     await clickByText(
@@ -615,6 +628,7 @@ async function run() {
           updatedStatus: "В работе",
           manualModeValidated: true,
           missingKeyErrorVisible: true,
+          missingGmailConfigurationVisible: true,
           draftGenerated: true,
           deterministicReceivedAt: "25 июл., 15:20",
           consoleErrors: client.runtimeErrors.length,

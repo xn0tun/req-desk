@@ -153,16 +153,23 @@ export function demoReducer(
       const request = rfqRequestSchema.parse(action.request);
       const email = mockEmailSchema.parse(action.email);
       const hasRequest = state.requests.some(
-        (candidate) => candidate.id === request.id,
+        (candidate) =>
+          candidate.id === request.id ||
+          (request.sourceMessageId !== null &&
+            candidate.sourceMessageId === request.sourceMessageId),
       );
       const hasEmail = state.emails.some(
         (candidate) => candidate.id === email.id,
       );
 
+      if (hasRequest || hasEmail) {
+        return state;
+      }
+
       return demoStateSchema.parse({
         ...state,
-        requests: hasRequest ? state.requests : [request, ...state.requests],
-        emails: hasEmail ? state.emails : [email, ...state.emails],
+        requests: [request, ...state.requests],
+        emails: [email, ...state.emails],
       });
     }
 

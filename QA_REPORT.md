@@ -171,3 +171,63 @@ exit 0
 репозиторный production Chromium/CDP smoke. Live-success OpenRouter не
 проверялся: локальный API-ключ не читался и не предоставлялся; provider-path
 покрыт изолированными тестами с подменённым `fetch`.
+
+## Дополнение: ручной Gmail-импорт
+
+Дата: 2026-07-30.
+
+Проверен новый путь «Проверить почту» и его границы:
+
+- unit-тесты рекурсивно разобрали `multipart/mixed` /
+  `multipart/alternative`, plain-text приоритет, HTML fallback, отправителя и
+  вложения с MIME-типами;
+- unit-тест Gmail sync подтвердил label lookup, лимитный message list,
+  пропуск известного message ID и преобразование нового письма через текущий
+  AI-контракт;
+- отдельный тест подтвердил AI fallback: оригинал сохранён, карточка
+  импортирована как `needs_review`, ошибка учтена в summary;
+- reducer-тест подтвердил дедупликацию одного `sourceMessageId` даже при другом
+  request id;
+- production Chromium/CDP smoke показал понятную ошибку отсутствующей Gmail
+  конфигурации, затем успешно прошёл старый fixture/manual flow;
+- console errors — 0, failed requests — 0.
+
+Финальный прогон:
+
+```text
+npm run lint
+exit 0
+
+npm run typecheck
+exit 0
+
+npm test
+Test Files  13 passed (13)
+Tests       69 passed (69)
+exit 0
+
+npm run build
+Compiled successfully
+TypeScript completed
+/api/gmail/sync и /api/rfq/parse собраны как dynamic Route Handlers
+exit 0
+
+npm run e2e
+missingGmailConfigurationVisible: true
+manualModeValidated: true
+updatedStatus: В работе
+consoleErrors: 0
+failedRequests: 0
+exit 0
+
+git diff --check
+exit 0
+```
+
+Next.js сообщил `EPERM` при попытке среды проверить закрытый для агента
+`.env.local`, но build завершился с exit 0. Live-success Gmail и OpenRouter не
+выполнялся: секреты не читались; внешние ветки покрыты изолированными
+fetch-тестами. Интерактивный in-app browser снова был недоступен (`No browser
+is available`, список пуст), поэтому визуальный in-app QA не заявляется;
+использован репозиторный production Chromium/CDP smoke на 1440×1000. Точное
+время 90–120-секундного walkthrough в этом дополнении не измерялось.

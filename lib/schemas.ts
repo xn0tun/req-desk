@@ -26,6 +26,7 @@ export const rfqUnitSchema = z.enum([
 ]);
 
 export const confidenceSchema = z.enum(["high", "medium", "low"]);
+export const emailSourceSchema = z.enum(["fixture", "manual", "gmail"]);
 
 export const rfqCategorySchema = z.enum([
   "corrugated_packaging",
@@ -138,7 +139,8 @@ export const mockAttachmentSchema = z
   .object({
     id: idSchema,
     name: requiredTextSchema,
-    kind: z.enum(["pdf", "spreadsheet"]),
+    kind: z.enum(["pdf", "spreadsheet", "file"]),
+    mimeType: requiredTextSchema,
   })
   .strict();
 
@@ -146,11 +148,12 @@ export const mockEmailSchema = z
   .object({
     id: idSchema,
     fixtureId: idSchema,
+    source: emailSourceSchema,
     subject: requiredTextSchema,
     fromName: requiredTextSchema,
     fromEmail: z.string().email(),
     receivedAt: z.string().datetime({ offset: true }),
-    body: requiredTextSchema,
+    body: z.string(),
     attachments: z.array(mockAttachmentSchema),
     isSynthetic: z.boolean(),
   })
@@ -245,6 +248,49 @@ export const rfqParseApiErrorSchema = z
     error: z
       .object({
         code: rfqParseApiErrorCodeSchema,
+        message: requiredTextSchema,
+      })
+      .strict(),
+  })
+  .strict();
+
+export const gmailSyncInputSchema = z
+  .object({
+    knownMessageIds: z.array(idSchema).max(500),
+  })
+  .strict();
+
+export const gmailSyncStatsSchema = z
+  .object({
+    found: z.number().int().nonnegative(),
+    imported: z.number().int().nonnegative(),
+    skipped: z.number().int().nonnegative(),
+    errors: z.number().int().nonnegative(),
+  })
+  .strict();
+
+export const gmailSyncResultSchema = z
+  .object({
+    checkedAt: z.string().datetime({ offset: true }),
+    stats: gmailSyncStatsSchema,
+    imports: z.array(manualRfqImportResultSchema),
+  })
+  .strict();
+
+export const gmailSyncApiErrorCodeSchema = z.enum([
+  "INVALID_INPUT",
+  "MISSING_CONFIGURATION",
+  "AUTHENTICATION_FAILED",
+  "LABEL_NOT_FOUND",
+  "GMAIL_UNAVAILABLE",
+  "INTERNAL_ERROR",
+]);
+
+export const gmailSyncApiErrorSchema = z
+  .object({
+    error: z
+      .object({
+        code: gmailSyncApiErrorCodeSchema,
         message: requiredTextSchema,
       })
       .strict(),

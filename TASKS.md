@@ -443,3 +443,26 @@ Chromium/CDP smoke на 1440×1000. Smoke проверил четыре поля
 client-side validation, безопасную ошибку отсутствующего ключа и старый полный
 fixture-flow; console errors и failed requests — 0. Live-вызов OpenRouter не
 выполнялся, потому что API-ключ не предоставлен в текущей проверке.
+
+## 11. Ручной Gmail-импорт одного тестового ящика
+
+**Статус: реализовано 2026-07-30; финальные проверки перечисляются в итоговом отчёте.**
+
+Добавлены `POST /api/gmail/sync`, прямой server-side OAuth/Gmail REST adapter,
+рекурсивный MIME parser, session-дедупликация Gmail message ID, per-message
+изоляция ошибок и AI fallback в «Требует ручного разбора». Состояние по-прежнему
+живёт только в `DemoProvider`; fixture и ручной AI-flow сохранены.
+
+### Scope
+
+- один заранее настроенный Gmail-аккаунт и label `RFQ`;
+- ручная проверка до 10 писем без изменения Gmail;
+- исходный текст и метаданные вложений без чтения файлов;
+- существующий OpenRouter parser и `RFQParseResult`;
+- loading, время проверки, summary и понятные безопасные ошибки.
+
+### Не делать
+
+- OAuth UI, несколько аккаунтов, background sync, database или отправку;
+- IMAP/Outlook, изменение Gmail labels/read-state или parsing файлов;
+- возврат OAuth/OpenRouter секретов и raw provider errors в browser.

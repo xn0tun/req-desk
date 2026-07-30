@@ -20,6 +20,7 @@ pnpm-debug.log*
 
 # local environment files
 .env*
+!.env.example
 
 # TypeScript
 *.tsbuildinfo

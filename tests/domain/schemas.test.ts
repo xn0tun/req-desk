@@ -66,7 +66,7 @@ describe("domain schemas", () => {
   it("provides a Russian label for every supported status", () => {
     expect(rfqStatusLabels).toEqual({
       new: "Новый",
-      needs_review: "Требует проверки",
+      needs_review: "Требует ручного разбора",
       in_progress: "В работе",
       waiting_for_customer: "Ждём ответа клиента",
       overdue: "Просрочен",

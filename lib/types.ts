@@ -6,6 +6,12 @@ import {
   clarificationDraftSchema,
   confidenceSchema,
   demoStateSchema,
+  emailSourceSchema,
+  gmailSyncApiErrorCodeSchema,
+  gmailSyncApiErrorSchema,
+  gmailSyncInputSchema,
+  gmailSyncResultSchema,
+  gmailSyncStatsSchema,
   managerSchema,
   manualEmailInputSchema,
   manualRfqImportResultSchema,
@@ -32,6 +38,7 @@ import {
 export type RFQStatus = z.infer<typeof rfqStatusSchema>;
 export type RFQUnit = z.infer<typeof rfqUnitSchema>;
 export type Confidence = z.infer<typeof confidenceSchema>;
+export type EmailSource = z.infer<typeof emailSourceSchema>;
 export type RFQCategory = z.infer<typeof rfqCategorySchema>;
 export type ActivityType = z.infer<typeof activityTypeSchema>;
 export type ParsingIssue = z.infer<typeof parsingIssueSchema>;
@@ -57,6 +64,13 @@ export type RfqParseApiErrorCode = z.infer<
   typeof rfqParseApiErrorCodeSchema
 >;
 export type RfqParseApiError = z.infer<typeof rfqParseApiErrorSchema>;
+export type GmailSyncInput = z.infer<typeof gmailSyncInputSchema>;
+export type GmailSyncStats = z.infer<typeof gmailSyncStatsSchema>;
+export type GmailSyncResult = z.infer<typeof gmailSyncResultSchema>;
+export type GmailSyncApiErrorCode = z.infer<
+  typeof gmailSyncApiErrorCodeSchema
+>;
+export type GmailSyncApiError = z.infer<typeof gmailSyncApiErrorSchema>;
 export type SlaState = z.infer<typeof slaStateSchema>;
 export type SlaResult = z.infer<typeof slaResultSchema>;
 export type ClarificationDraft = z.infer<typeof clarificationDraftSchema>;

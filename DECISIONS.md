@@ -344,3 +344,17 @@
   получает стабильный session id, данные живут только в `DemoProvider`, а
   timeout/provider/validation ошибки возвращаются в UI без ключа, полного
   письма, stack trace или raw provider response.
+
+## D-043. Ручная Gmail-синхронизация — второе узкое внешнее исключение
+
+- Дата: 2026-07-30
+- Статус: принято; изменяет D-002, D-037 и D-042 для одного тестового ящика
+- Решение: добавить `POST /api/gmail/sync`, который server-side обновляет OAuth
+  access token, находит label `RFQ`, получает до 10 писем и преобразует их через
+  текущий OpenRouter parser в существующие `RFQParseResult`/`DemoState`.
+- Причина: нужно проверить реальный входящий email-path, не добавляя database,
+  auth приложения, production OAuth flow, background jobs или новый workflow.
+- Следствие: browser передаёт только известные message ID текущей вкладки;
+  reducer дедуплицирует `sourceMessageId`; ошибка одного письма изолирована, а
+  ошибка AI создаёт ручную карточку с оригиналом. Gmail OAuth и OpenRouter
+  секреты остаются только на сервере; письма, read-state и labels не изменяются.

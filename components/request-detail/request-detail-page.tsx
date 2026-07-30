@@ -178,6 +178,18 @@ function AttachmentPreview({
     );
   }
 
+  if (email.source === "gmail") {
+    return (
+      <section className="attachment-preview" aria-label="Вложения Gmail">
+        <div className="attachment-preview-empty">Email</div>
+        <p className="preview-disclaimer">
+          Импортированы только названия и MIME-типы. Содержимое файлов не
+          загружается и не анализируется.
+        </p>
+      </section>
+    );
+  }
+
   return (
     <section
       className="attachment-preview"
@@ -245,7 +257,13 @@ function SourceColumn({
             <span className="section-kicker">Оригинал</span>
             <h2 id="source-email-title">Исходное письмо</h2>
           </div>
-          <span className="data-scope-badge">Демо-данные</span>
+          <span className="data-scope-badge">
+            {email.source === "gmail"
+              ? "Email"
+              : email.source === "manual"
+                ? "Вставлено вручную"
+                : "Демо-данные"}
+          </span>
         </div>
 
         <dl className="source-workspace-meta">
@@ -276,16 +294,21 @@ function SourceColumn({
 
         <div className="original-message">
           <span>Текст письма</span>
-          <pre>{email.body}</pre>
+          <pre>{email.body || "Текстовая часть письма отсутствует."}</pre>
         </div>
 
-        <div className="attachment-list" aria-label="Демонстрационные вложения">
+        <div className="attachment-list" aria-label="Вложения письма">
           {email.attachments.map((attachment) => (
             <span className="attachment-chip" key={attachment.id}>
-              <span aria-hidden="true">
-                {attachment.kind === "pdf" ? "PDF" : "XLS"}
+              <span className="attachment-kind" aria-hidden="true">
+                {attachment.kind === "pdf"
+                  ? "PDF"
+                  : attachment.kind === "spreadsheet"
+                    ? "XLS"
+                    : "FILE"}
               </span>
-              {attachment.name}
+              <strong>{attachment.name}</strong>
+              <small>{attachment.mimeType}</small>
             </span>
           ))}
         </div>
@@ -1131,7 +1154,11 @@ export function RequestDetailPage({ requestId }: RequestDetailPageProps) {
         <div className="detail-heading-badges">
           <StatusBadge status={effectiveStatus} />
           <span className="data-scope-badge">
-            {email.isSynthetic ? "Синтетические данные" : "Вставлено вручную"}
+            {email.source === "gmail"
+              ? "Email"
+              : email.isSynthetic
+                ? "Синтетические данные"
+                : "Вставлено вручную"}
           </span>
         </div>
       </header>

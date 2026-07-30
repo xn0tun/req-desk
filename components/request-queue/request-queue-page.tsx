@@ -18,13 +18,17 @@ import {
   matchesRequestSearch,
 } from "../../lib/request-selectors";
 import {
+  gmailSyncApiErrorSchema,
+  gmailSyncResultSchema,
   manualEmailInputSchema,
   manualRfqImportResultSchema,
   rfqParseApiErrorSchema,
 } from "../../lib/schemas";
 import { getSla, isRequestOverdue } from "../../lib/sla";
 import type {
+  GmailSyncStats,
   Manager,
+  MockEmail,
   RFQRequest,
   RFQStatus,
   SlaState,
@@ -36,6 +40,7 @@ type ManagerFilter = string | "all" | "unassigned";
 type QuickFilter = "all" | "unassigned" | "overdue" | "without_next_step";
 type ImportPhase = "idle" | "processing" | "success" | "duplicate" | "error";
 type ImportMode = "fixture" | "manual";
+type GmailSyncPhase = "idle" | "loading" | "success" | "error";
 
 const STATUS_OPTIONS = Object.keys(rfqStatusLabels) as RFQStatus[];
 const MOCK_IMPORT_DELAY_MS = 1_000;
@@ -405,17 +410,27 @@ function ImportDialog({
 }
 
 export function RequestQueuePage() {
-  const { state } = useDemoState();
+  const { state, dispatch } = useDemoState();
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [managerFilter, setManagerFilter] = useState<ManagerFilter>("all");
   const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
   const [importOpen, setImportOpen] = useState(false);
+  const [gmailSyncPhase, setGmailSyncPhase] =
+    useState<GmailSyncPhase>("idle");
+  const [gmailSyncStats, setGmailSyncStats] =
+    useState<GmailSyncStats | null>(null);
+  const [gmailSyncError, setGmailSyncError] = useState("");
+  const [lastGmailCheckAt, setLastGmailCheckAt] = useState<string | null>(null);
 
   const now = useMemo(() => getDemoNow(), []);
   const managerById = useMemo(
     () => new Map(state.managers.map((manager) => [manager.id, manager])),
     [state.managers],
+  );
+  const emailByMessageId = useMemo(
+    () => new Map(state.emails.map((email) => [email.id, email])),
+    [state.emails],
   );
 
   const metrics = useMemo(() => {
@@ -529,6 +544,81 @@ export function RequestQueuePage() {
     setQuickFilter("all");
   }
 
+  async function checkGmail() {
+    const attemptedAt = new Date().toISOString();
+    setGmailSyncPhase("loading");
+    setGmailSyncError("");
+
+    try {
+      let response: Response;
+
+      try {
+        response = await fetch("/api/gmail/sync", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            knownMessageIds: state.emails
+              .filter((email) => email.source === "gmail")
+              .map((email) => email.id),
+          }),
+        });
+      } catch {
+        throw new Error(
+          "Не удалось связаться с сервисом Gmail. Повторите попытку.",
+        );
+      }
+
+      let payload: unknown;
+
+      try {
+        payload = await response.json();
+      } catch {
+        throw new Error(
+          "Сервис Gmail вернул нечитаемый ответ. Повторите попытку.",
+        );
+      }
+
+      if (!response.ok) {
+        const apiError = gmailSyncApiErrorSchema.safeParse(payload);
+        throw new Error(
+          apiError.success
+            ? apiError.data.error.message
+            : "Не удалось проверить почту. Повторите попытку.",
+        );
+      }
+
+      const syncResult = gmailSyncResultSchema.safeParse(payload);
+
+      if (!syncResult.success) {
+        throw new Error(
+          "Сервис Gmail вернул некорректные данные. Повторите попытку.",
+        );
+      }
+
+      for (const imported of syncResult.data.imports) {
+        dispatch({
+          type: "import_request",
+          request: imported.result.request,
+          email: imported.email,
+        });
+      }
+
+      setGmailSyncStats(syncResult.data.stats);
+      setLastGmailCheckAt(syncResult.data.checkedAt);
+      setGmailSyncPhase("success");
+    } catch (error) {
+      setGmailSyncError(
+        error instanceof Error
+          ? error.message
+          : "Не удалось проверить почту. Повторите попытку.",
+      );
+      setLastGmailCheckAt(attemptedAt);
+      setGmailSyncPhase("error");
+    }
+  }
+
   return (
     <div className="queue-page">
       <section className="page-heading" aria-labelledby="queue-title">
@@ -538,7 +628,28 @@ export function RequestQueuePage() {
           <p>Контроль входящих писем, ответственных и сроков ответа.</p>
         </div>
         <div className="page-heading-actions">
-          <span className="data-scope-badge">Синтетические данные</span>
+          <span className="data-scope-badge">Демо · память вкладки</span>
+          <div className="gmail-sync-control">
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={checkGmail}
+              disabled={gmailSyncPhase === "loading"}
+            >
+              {gmailSyncPhase === "loading" ? "Проверяем почту…" : "Проверить почту"}
+            </button>
+            <span>
+              {lastGmailCheckAt === null
+                ? "Почта ещё не проверялась"
+                : `Последняя проверка: ${formatRussianDateTime(
+                    lastGmailCheckAt,
+                    {
+                      timeZone: DEMO_TIME_ZONE,
+                      month: "short",
+                    },
+                  )}`}
+            </span>
+          </div>
           <button
             type="button"
             className="primary-button"
@@ -548,6 +659,28 @@ export function RequestQueuePage() {
           </button>
         </div>
       </section>
+
+      {gmailSyncPhase === "success" && gmailSyncStats !== null ? (
+        <section className="gmail-sync-result" aria-live="polite">
+          <strong>Проверка Gmail завершена</strong>
+          <span>Найдено: {gmailSyncStats.found}</span>
+          <span>Импортировано: {gmailSyncStats.imported}</span>
+          <span>Пропущено: {gmailSyncStats.skipped}</span>
+          <span>Ошибок: {gmailSyncStats.errors}</span>
+          {gmailSyncStats.errors > 0 ? (
+            <small>
+              Письма с ошибкой AI всё равно добавлены со статусом ручного
+              разбора; недоступные письма пропущены.
+            </small>
+          ) : null}
+        </section>
+      ) : null}
+
+      {gmailSyncPhase === "error" ? (
+        <p className="gmail-sync-error" role="alert">
+          {gmailSyncError}
+        </p>
+      ) : null}
 
       <section className="metric-grid" aria-label="Ключевые показатели очереди">
         {metrics.map((metric) => (
@@ -673,6 +806,14 @@ export function RequestQueuePage() {
                 const unassigned = isRequestUnassigned(request);
                 const overdue = isRequestOverdue(request, now);
                 const sla = getSla(request, now);
+                const sourceEmail: MockEmail | null =
+                  request.sourceMessageId === null
+                    ? null
+                    : (emailByMessageId.get(request.sourceMessageId) ?? null);
+                const requestSubject =
+                  sourceEmail?.source === "gmail"
+                    ? sourceEmail.subject
+                    : getRequestSubject(request);
 
                 return (
                   <tr
@@ -695,6 +836,9 @@ export function RequestQueuePage() {
                         >
                           {request.companyName ?? "Компания не определена"}
                         </Link>
+                        {sourceEmail?.source === "gmail" ? (
+                          <span className="email-source-badge">Email</span>
+                        ) : null}
                         <span
                           title={
                             request.contactName ??
@@ -711,9 +855,9 @@ export function RequestQueuePage() {
                     <td>
                       <span
                         className="subject-cell"
-                        title={getRequestSubject(request)}
+                        title={requestSubject}
                       >
-                        {getRequestSubject(request)}
+                        {requestSubject}
                       </span>
                     </td>
                     <td>

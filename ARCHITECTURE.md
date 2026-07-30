@@ -2,10 +2,11 @@
 
 ## 1. Архитектурная цель
 
-RFQ Desk — интерактивное микро-демо одного процесса: тестовое или вручную
-вставленное письмо превращается в проверенную карточку RFQ с ответственным,
-deadline, локальным черновиком и follow-up. Основной walkthrough остаётся
-детерминированным; ручной режим использует один узкий server-side AI-вызов.
+RFQ Desk — интерактивное микро-демо одного процесса: тестовое, вручную
+вставленное или полученное из одного тестового Gmail-ящика письмо превращается
+в проверенную карточку RFQ с ответственным, deadline, локальным черновиком и
+follow-up. Основной walkthrough остаётся детерминированным; дополнительные
+режимы используют узкие server-side AI- и Gmail-вызовы.
 
 ## 2. Стек
 
@@ -16,10 +17,12 @@ deadline, локальным черновиком и follow-up. Основной
 - React Context + `useReducer` для состояния одной вкладки;
 - детерминированные TypeScript fixtures, mock parser и генератор черновика;
 - server-side Route Handler и прямой OpenRouter `fetch` для ручного текста;
+- server-side Gmail REST/OAuth `fetch` без SDK для ручной read-only проверки;
 - Vitest для schema, domain, parser, selectors и reducer tests.
 
-Нет backend database, browser storage, auth, email SDK, Redux или component
-library. Единственный внешний API — AI-разбор вручную вставленного текста.
+Нет backend database, browser storage, auth приложения, email SDK, Redux или
+component library. Внешние API ограничены OpenRouter-анализом и read-only Gmail
+sync одного заранее настроенного аккаунта.
 
 ## 3. Runtime-модель
 
@@ -34,6 +37,8 @@ library. Единственный внешний API — AI-разбор вру�
 ```text
 app/
   api/rfq/parse/
+    route.ts
+  api/gmail/sync/
     route.ts
   layout.tsx
   page.tsx
@@ -60,6 +65,8 @@ lib/
   sla.ts
   mock-parser.ts
   ai-rfq-parser.ts
+  gmail-message.ts
+  gmail-sync.ts
   draft-generator.ts
   demo-clock.ts
   demo-state.tsx
@@ -79,7 +86,8 @@ tests/
 
 Все модели заданы строгими Zod-схемами, TypeScript-типы выводятся через `z.infer`.
 
-- `MockEmail`: отправитель, тема, текст, synthetic attachments и fixture id.
+- `MockEmail`: источник, отправитель, тема, оригинальный текст, вложения с
+  MIME-типами и fixture/session id.
 - `RFQItem`: наименование, артикул, quantity, unit, notes и confidence.
 - `ParsingIssue`: missing/uncertain issue с `fieldPath` и признаком разрешения.
 - `RFQRequest`: источник, customer fields, позиции, workflow status, manager, deadline, delivery fields, follow-up и activity.
@@ -111,6 +119,7 @@ tests/
 Reducer поддерживает только сценарий демо:
 
 - добавить результат локального импорта;
+- добавить результаты ручной Gmail-синхронизации с дедупликацией source message id;
 - сохранить валидную проекцию карточки;
 - подтвердить запрос при выполненном readiness-contract;
 - создать или изменить локальный черновик;
@@ -134,6 +143,16 @@ Reducer не выполняет сеть, не читает файлы и не �
 таймаута и невалидного ответа нормализуются без передачи ключа, полного письма
 или provider payload в UI.
 
+### Gmail sync
+
+`POST /api/gmail/sync` принимает только Gmail message ID, уже известные текущей
+вкладке. Server-only adapter получает access token из OAuth refresh token,
+разрешает label `RFQ` по имени, запрашивает до 10 message ID и получает каждое
+письмо в формате `full`. Чистый MIME parser предпочитает `text/plain`,
+использует очищенный `text/html` как fallback и сохраняет только названия и
+MIME-типы вложений. Ошибка одного письма изолирована; ошибка AI создаёт обычный
+`needs_review` RFQ с оригиналом письма.
+
 ### Генератор черновика
 
 Чистая функция формирует редактируемый текст из контакта, позиций и открытых issues. Текст хранится отдельно от RFQ и никогда не отправляется.
@@ -147,6 +166,7 @@ Reducer не выполняет сеть, не читает файлы и не �
 - `/requests` — очередь, фильтры и локальный импорт;
 - `/requests/[requestId]` — simultaneous source/extraction view и workflow;
 - `POST /api/rfq/parse` — server-side AI-разбор вручную вставленного текста;
+- `POST /api/gmail/sync` — server-side read-only Gmail sync одного ящика;
 - `/overdue` — запросы с нарушенным SLA;
 - `/analytics` — операционные показатели и полнота данных;
 - `/overview` — redirect на `/analytics` для совместимости;
@@ -160,9 +180,10 @@ Reducer не выполняет сеть, не читает файлы и не �
 
 ## 11. Parser boundary
 
-Mock parser и AI parser сходятся в существующем `RFQParseResult` перед
-`DemoState`. Provider SDK, upload/OCR pipeline, retries, database и почтовый
-adapter не реализованы; ключ читается только серверным модулем из окружения.
+Mock parser, AI parser и Gmail adapter сходятся в существующем
+`RFQParseResult` перед `DemoState`. Gmail передаёт клиенту только нормализованные
+письма и карточки; OAuth/OpenRouter секреты читаются серверными модулями из
+окружения. Provider SDK, upload/OCR pipeline, retries и database не реализованы.
 
 ## 12. Проверки
 

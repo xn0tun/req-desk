@@ -11,6 +11,7 @@ import { AUTO_ASSIGNMENT_ACTIVITY_PREFIX } from "../../lib/manager-assignment";
 import { parseMockEmail } from "../../lib/mock-parser";
 import {
   demoStateSchema,
+  mockEmailSchema,
   rfqRequestSchema,
 } from "../../lib/schemas";
 import type { DemoState, RFQRequest } from "../../lib/types";
@@ -105,6 +106,37 @@ describe("demoReducer", () => {
 
     expect(result.requests).toHaveLength(5);
     expect(confirmed?.status).toBe("in_progress");
+  });
+
+  it("не создаёт дубликат для одного sourceMessageId при другом request id", async () => {
+    const request = await makeConfirmableRequest();
+    const initial = importRequest(createInitialDemoState(), request);
+    const duplicateRequest = rfqRequestSchema.parse({
+      ...request,
+      id: "rfq-gmail-duplicate-id",
+      items: request.items.map((item, index) => ({
+        ...item,
+        id: `rfq-gmail-duplicate-id-item-${index + 1}`,
+      })),
+    });
+    const duplicateEmail = mockEmailSchema.parse({
+      ...primaryMockEmail,
+      id: "gmail-envelope-copy",
+      fixtureId: "gmail-envelope-copy",
+    });
+    const result = demoReducer(initial, {
+      type: "import_request",
+      request: duplicateRequest,
+      email: duplicateEmail,
+    });
+
+    expect(result).toBe(initial);
+    expect(
+      result.requests.filter(
+        (candidate) =>
+          candidate.sourceMessageId === request.sourceMessageId,
+      ),
+    ).toHaveLength(1);
   });
 
   it("создаёт подтверждённый RFQ, если записи ещё нет", async () => {

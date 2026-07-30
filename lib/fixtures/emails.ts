@@ -5,6 +5,7 @@ export const PRIMARY_MOCK_EMAIL_FIXTURE_ID = "email-stroypak-rfq";
 export const primaryMockEmail = mockEmailSchema.parse({
   id: "message-stroypak-001",
   fixtureId: PRIMARY_MOCK_EMAIL_FIXTURE_ID,
+  source: "fixture",
   subject: "Запрос на упаковочные материалы",
   fromName: "Алексей Петров",
   fromEmail: "a.petrov@stroypak-demo.ru",
@@ -24,6 +25,8 @@ export const primaryMockEmail = mockEmailSchema.parse({
       id: "attachment-stroypak-001",
       name: "Заявка_СтройПак.xlsx",
       kind: "spreadsheet",
+      mimeType:
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     },
   ],
   isSynthetic: true,
@@ -33,6 +36,7 @@ export const seedRequestEmails = mockEmailSchema.array().parse([
   {
     id: "message-seed-001",
     fixtureId: "seed-beltara-rfq",
+    source: "fixture",
     subject: "Запрос на архивные короба",
     fromName: "Наталья Воронова",
     fromEmail: "n.voronova@beltara-demo.by",
@@ -66,6 +70,8 @@ export const seedRequestEmails = mockEmailSchema.array().parse([
         id: "attachment-seed-001",
         name: "Спецификация_короба.xlsx",
         kind: "spreadsheet",
+        mimeType:
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       },
     ],
     isSynthetic: true,
@@ -73,6 +79,7 @@ export const seedRequestEmails = mockEmailSchema.array().parse([
   {
     id: "message-seed-002",
     fixtureId: "seed-molprocess-rfq",
+    source: "fixture",
     subject: "Термоусадочная плёнка для производства",
     fromName: "Сергей Левченко",
     fromEmail: "s.levchenko@molprocess-demo.by",
@@ -91,6 +98,7 @@ export const seedRequestEmails = mockEmailSchema.array().parse([
         id: "attachment-seed-002",
         name: "Требования_к_плёнке.pdf",
         kind: "pdf",
+        mimeType: "application/pdf",
       },
     ],
     isSynthetic: true,
@@ -98,6 +106,7 @@ export const seedRequestEmails = mockEmailSchema.array().parse([
   {
     id: "message-seed-003",
     fixtureId: "seed-logistic-plus-rfq",
+    source: "fixture",
     subject: "Стрейч-плёнка и защитный уголок",
     fromName: "Ольга Миронова",
     fromEmail: "o.mironova@logistic-plus-demo.by",
@@ -118,6 +127,8 @@ export const seedRequestEmails = mockEmailSchema.array().parse([
         id: "attachment-seed-003",
         name: "Заявка_ЛогистикПлюс.xlsx",
         kind: "spreadsheet",
+        mimeType:
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       },
     ],
     isSynthetic: true,
@@ -125,6 +136,7 @@ export const seedRequestEmails = mockEmailSchema.array().parse([
   {
     id: "message-seed-004",
     fixtureId: "seed-promnews-message",
+    source: "fixture",
     subject: "Еженедельный обзор упаковочного рынка",
     fromName: "Редакция рассылки",
     fromEmail: "digest@promnews-demo.by",
