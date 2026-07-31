@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { Buffer } from "node:buffer";
 
 const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const appPort = Number(process.env.E2E_APP_PORT ?? "3111");
@@ -168,6 +169,7 @@ function createCdpClient(webSocketUrl) {
   const socket = new WebSocket(webSocketUrl);
   let nextId = 1;
   const pending = new Map();
+  const eventHandlers = new Map();
   const runtimeErrors = [];
   const failedRequests = [];
 
@@ -214,6 +216,18 @@ function createCdpClient(webSocketUrl) {
         `${message.params.type}: ${message.params.errorText}`,
       );
     }
+
+    const handlers = eventHandlers.get(message.method);
+
+    if (handlers !== undefined) {
+      for (const handler of handlers) {
+        Promise.resolve(handler(message.params)).catch((error) => {
+          runtimeErrors.push(
+            error instanceof Error ? error.stack ?? error.message : String(error),
+          );
+        });
+      }
+    }
   });
 
   async function open() {
@@ -254,11 +268,18 @@ function createCdpClient(webSocketUrl) {
     return result.result.value;
   }
 
+  function on(method, handler) {
+    const handlers = eventHandlers.get(method) ?? new Set();
+    handlers.add(handler);
+    eventHandlers.set(method, handlers);
+  }
+
   return {
     command,
     evaluate,
     failedRequests,
     open,
+    on,
     runtimeErrors,
     close: () => socket.close(),
   };
@@ -348,6 +369,142 @@ async function stopProcess(processHandle) {
     new Promise((resolve) => processHandle.once("exit", resolve)),
     new Promise((resolve) => setTimeout(resolve, 2_000)),
   ]);
+}
+
+function createGmailImport({
+  messageId,
+  subject,
+  senderName,
+  senderEmail,
+  companyName,
+  quantity,
+}) {
+  const receivedAt = "2026-07-31T08:00:00.000Z";
+  const requestId = `rfq-gmail-${messageId}`;
+  const email = {
+    id: messageId,
+    fixtureId: `gmail-${messageId}`,
+    source: "gmail",
+    subject,
+    fromName: senderName,
+    fromEmail: senderEmail,
+    receivedAt,
+    body: `Клейкая упаковочная лента KT-50, ${quantity ?? "количество не указано"}.`,
+    attachments: [],
+    isSynthetic: false,
+  };
+  const proposedImport = {
+    email,
+    result: {
+      request: {
+        id: requestId,
+        sourceMessageId: messageId,
+        companyName,
+        contactName: senderName,
+        contactEmail: senderEmail,
+        contactPhone: null,
+        items: [
+          {
+            id: `${requestId}-item-1`,
+            name: "Клейкая лента упаковочная",
+            sku: "KT-50",
+            quantity,
+            unit: quantity === null ? null : "roll",
+            notes: "50 мм × 66 м",
+            confidence: quantity === null ? "medium" : "high",
+          },
+        ],
+        overallConfidence: quantity === null ? "medium" : "high",
+        deliveryDeadline: null,
+        deliveryAddress: null,
+        status: "needs_review",
+        managerId: null,
+        receivedAt,
+        responseDeadline: null,
+        nextFollowUpAt: null,
+        nextFollowUpNote: null,
+        issues:
+          quantity === null
+            ? [
+                {
+                  id: `issue-${requestId}-quantity`,
+                  fieldPath: "items.0.quantity",
+                  kind: "missing",
+                  message: "Не распознано количество",
+                  resolved: false,
+                },
+              ]
+            : [],
+        activities: [
+          {
+            id: `activity-${requestId}-created`,
+            type: "created",
+            createdAt: receivedAt,
+            description: "RFQ автоматически найдено во входящих Gmail",
+            actorManagerId: null,
+          },
+          {
+            id: `activity-${requestId}-parsed`,
+            type: "parsed",
+            createdAt: receivedAt,
+            description:
+              "Классификация и данные получены одним AI-запросом и проверены Zod",
+            actorManagerId: null,
+          },
+        ],
+        createdAt: receivedAt,
+        updatedAt: receivedAt,
+      },
+    },
+  };
+
+  return proposedImport;
+}
+
+function createGmailSyncFixture() {
+  const rfqImport = createGmailImport({
+    messageId: "e2e-gmail-rfq",
+    subject: "Запрос цены на ленту KT-50",
+    senderName: "Анна Смирнова",
+    senderEmail: "anna@customer.example",
+    companyName: "ООО «ТестПак»",
+    quantity: 20,
+  });
+  const uncertainImport = createGmailImport({
+    messageId: "e2e-gmail-uncertain",
+    subject: "Вопрос по упаковочной ленте",
+    senderName: "Олег Петров",
+    senderEmail: "oleg@prospect.example",
+    companyName: null,
+    quantity: null,
+  });
+
+  return {
+    checkedAt: "2026-08-01T08:00:00.000Z",
+    stats: {
+      checked: 3,
+      rfq: 1,
+      notRfq: 1,
+      uncertain: 1,
+      duplicates: 0,
+      errors: 0,
+    },
+    imports: [rfqImport],
+    reviewCandidates: [
+      {
+        messageId: uncertainImport.email.id,
+        reason:
+          "Есть интерес к товару, но нет явной просьбы о цене или покупке.",
+        email: uncertainImport.email,
+        proposedImport: uncertainImport,
+      },
+    ],
+    processedMessageIds: [
+      rfqImport.email.id,
+      "e2e-gmail-not-rfq",
+      uncertainImport.email.id,
+    ],
+  };
 }
 
 async function run() {
@@ -459,7 +616,7 @@ async function run() {
       `A locale-dependent received date was rendered: ${receivedAtTexts.join(" | ")}`,
     );
 
-    await clickByText(client.evaluate, "button", "Проверить почту");
+    await clickByText(client.evaluate, "button", "Проверить входящие");
     await waitFor(
       client.evaluate,
       `document.body.innerText.includes(
@@ -468,10 +625,92 @@ async function run() {
       "safe missing Gmail configuration error",
     );
 
+    const gmailSyncResponseBody = Buffer.from(
+      JSON.stringify(createGmailSyncFixture()),
+      "utf8",
+    ).toString("base64");
+    client.on("Fetch.requestPaused", async ({ requestId, request }) => {
+      if (request.url === `${baseUrl}/api/gmail/sync`) {
+        await client.command("Fetch.fulfillRequest", {
+          requestId,
+          responseCode: 200,
+          responseHeaders: [
+            { name: "Content-Type", value: "application/json; charset=utf-8" },
+          ],
+          body: gmailSyncResponseBody,
+        });
+        return;
+      }
+
+      await client.command("Fetch.continueRequest", { requestId });
+    });
+    await client.command("Fetch.enable", {
+      patterns: [
+        {
+          urlPattern: `${baseUrl}/api/gmail/sync`,
+          requestStage: "Request",
+        },
+      ],
+    });
+    await clickByText(client.evaluate, "button", "Проверить входящие");
+    await waitFor(
+      client.evaluate,
+      `document.body.innerText.includes("Проверено писем: 3") &&
+        document.body.innerText.includes("Найдено RFQ: 1") &&
+        document.body.innerText.includes("Пропущено не-RFQ: 1") &&
+        document.body.innerText.includes("Требуют проверки: 1")`,
+      "automatic Gmail classification summary",
+    );
+    assert(
+      await client.evaluate(
+        `document.querySelectorAll(".request-table tbody tr").length === 5`,
+      ),
+      "A detected Gmail RFQ must be added to the queue",
+    );
+    assert(
+      await client.evaluate(
+        `document.querySelector(".gmail-review-panel")?.textContent?.includes(
+          "Есть интерес к товару, но нет явной просьбы о цене или покупке."
+        ) === true`,
+      ),
+      "An uncertain Gmail message must be shown outside the RFQ queue",
+    );
+    assert(
+      await client.evaluate(`(() => {
+        const card = [...document.querySelectorAll(".metric-card")]
+          .find((candidate) => candidate.textContent?.includes("Требуют проверки"));
+        return card?.querySelector("strong")?.textContent?.trim() === "1";
+      })()`),
+      "Dashboard and Gmail summary must show the same review count",
+    );
+    await clickByText(client.evaluate, "button", "Импортировать как RFQ");
+    await waitFor(
+      client.evaluate,
+      `document.querySelector(".gmail-review-panel") === null &&
+        document.querySelectorAll(".request-table tbody tr").length === 6 &&
+        [...document.querySelectorAll(".gmail-sync-result span")]
+          .some((element) => element.textContent?.trim() === "Требуют проверки: 0") &&
+        (() => {
+          const card = [...document.querySelectorAll(".metric-card")]
+            .find((candidate) => candidate.textContent?.includes("Требуют проверки"));
+          return card?.querySelector("strong")?.textContent?.trim() === "0";
+        })()`,
+      "manual import of an uncertain Gmail message",
+    );
+    await clickByText(client.evaluate, "button", "Сбросить демо");
+    await waitFor(
+      client.evaluate,
+      `document.querySelectorAll(".request-table tbody tr").length === 4 &&
+        document.querySelector(".gmail-review-panel") === null`,
+      "reset after Gmail classification smoke",
+    );
+    await client.command("Fetch.disable");
+
+    await clickByText(client.evaluate, "summary", "Демо и отладка");
     await clickByText(
       client.evaluate,
       "button",
-      "Импортировать новое письмо",
+      "Импортировать тестовое письмо",
     );
     await waitFor(
       client.evaluate,
@@ -629,6 +868,9 @@ async function run() {
           manualModeValidated: true,
           missingKeyErrorVisible: true,
           missingGmailConfigurationVisible: true,
+          automaticGmailDetectionValidated: true,
+          uncertainReviewValidated: true,
+          gmailCountersConsistent: true,
           draftGenerated: true,
           deterministicReceivedAt: "25 июл., 15:20",
           consoleErrors: client.runtimeErrors.length,

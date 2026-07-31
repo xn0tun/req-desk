@@ -22,6 +22,7 @@ import { canConfirmRequest } from "./request-rules";
 import {
   clarificationDraftSchema,
   demoStateSchema,
+  gmailSyncResultSchema,
   mockEmailSchema,
   rfqRequestSchema,
 } from "./schemas";
@@ -29,6 +30,8 @@ import type {
   ActivityType,
   ClarificationDraft,
   DemoState,
+  GmailReviewCandidate,
+  GmailSyncResult,
   MockEmail,
   RFQRequest,
 } from "./types";
@@ -44,6 +47,14 @@ export type DemoAction =
       type: "import_request";
       request: RFQRequest;
       email: MockEmail;
+    }>
+  | Readonly<{
+      type: "apply_gmail_sync";
+      result: GmailSyncResult;
+    }>
+  | Readonly<{
+      type: "import_gmail_review";
+      messageId: string;
     }>
   | Readonly<{
       type: "save_request";
@@ -80,27 +91,142 @@ export function createInitialDemoState(): DemoState {
     emails: seedRequestEmails,
     managers: demoManagers,
     drafts: [],
+    gmailReviewCandidates: [],
+    processedGmailMessageIds: [],
+    lastGmailSyncStats: null,
   });
 }
 
 function appendActivity(
   request: RFQRequest,
   activity: ActivityInput,
+  occurredAt = DEMO_NOW,
 ): RFQRequest {
   return rfqRequestSchema.parse({
     ...request,
-    updatedAt: DEMO_NOW,
+    updatedAt: occurredAt,
     activities: [
       ...request.activities,
       {
         id: `activity-${request.id}-${request.activities.length + 1}`,
         type: activity.type,
-        createdAt: DEMO_NOW,
+        createdAt: occurredAt,
         description: activity.description,
         actorManagerId: activity.actorManagerId,
       },
     ],
   });
+}
+
+function applyManagerAssignment(
+  request: RFQRequest,
+  assignment: ManagerAssignmentResult,
+  occurredAt = DEMO_NOW,
+): RFQRequest {
+  const assignedRequest = rfqRequestSchema.parse({
+    ...request,
+    managerId: request.managerId ?? assignment.managerId,
+  });
+
+  if (assignment.matchedRule === "manual_assignment_preserved") {
+    return assignedRequest;
+  }
+
+  return appendActivity(
+    assignedRequest,
+    {
+      type: "assigned",
+      description: `${AUTO_ASSIGNMENT_ACTIVITY_PREFIX}${assignment.reason}`,
+      actorManagerId: assignment.managerId,
+    },
+    occurredAt,
+  );
+}
+
+function shouldAutoAssignGmailImport(
+  request: RFQRequest,
+  email: MockEmail,
+): boolean {
+  const aiAnalysisFailed = request.issues.some(
+    (issue) => issue.fieldPath === "aiAnalysis" && !issue.resolved,
+  );
+  const hasCategorisableItem = request.items.some(
+    (item) => item.name !== null,
+  );
+
+  return (
+    email.source === "gmail" &&
+    request.status !== "not_rfq" &&
+    !aiAnalysisFailed &&
+    hasCategorisableItem
+  );
+}
+
+function importRequest(
+  state: DemoState,
+  rawRequest: RFQRequest,
+  rawEmail: MockEmail,
+): DemoState {
+  const request = rfqRequestSchema.parse(rawRequest);
+  const email = mockEmailSchema.parse(rawEmail);
+  const hasRequest = state.requests.some(
+    (candidate) =>
+      candidate.id === request.id ||
+      (request.sourceMessageId !== null &&
+        candidate.sourceMessageId === request.sourceMessageId),
+  );
+  const hasEmail = state.emails.some((candidate) => candidate.id === email.id);
+
+  if (hasRequest || hasEmail) {
+    return state;
+  }
+
+  const requestToImport = shouldAutoAssignGmailImport(request, email)
+    ? applyManagerAssignment(
+        request,
+        assignManager(request, state.requests, state.managers),
+        request.updatedAt,
+      )
+    : request;
+
+  return demoStateSchema.parse({
+    ...state,
+    requests: [requestToImport, ...state.requests],
+    emails: [email, ...state.emails],
+  });
+}
+
+function mergeGmailReviewCandidates(
+  state: DemoState,
+  incomingCandidates: readonly GmailReviewCandidate[],
+): GmailReviewCandidate[] {
+  const importedMessageIds = new Set(
+    [
+      ...state.emails
+        .filter((email) => email.source === "gmail")
+        .map((email) => email.id),
+      ...state.requests.flatMap((request) =>
+        request.sourceMessageId === null ? [] : [request.sourceMessageId],
+      ),
+    ],
+  );
+  const candidateByMessageId = new Map<string, GmailReviewCandidate>();
+
+  for (const candidate of [
+    ...state.gmailReviewCandidates,
+    ...incomingCandidates,
+  ]) {
+    if (
+      importedMessageIds.has(candidate.messageId) ||
+      candidateByMessageId.has(candidate.messageId)
+    ) {
+      continue;
+    }
+
+    candidateByMessageId.set(candidate.messageId, candidate);
+  }
+
+  return [...candidateByMessageId.values()];
 }
 
 function replaceRequest(
@@ -150,26 +276,71 @@ export function demoReducer(
 ): DemoState {
   switch (action.type) {
     case "import_request": {
-      const request = rfqRequestSchema.parse(action.request);
-      const email = mockEmailSchema.parse(action.email);
-      const hasRequest = state.requests.some(
-        (candidate) =>
-          candidate.id === request.id ||
-          (request.sourceMessageId !== null &&
-            candidate.sourceMessageId === request.sourceMessageId),
+      return importRequest(state, action.request, action.email);
+    }
+
+    case "apply_gmail_sync": {
+      const result = gmailSyncResultSchema.parse(action.result);
+      let nextState = result.imports.reduce(
+        (currentState, imported) =>
+          importRequest(
+            currentState,
+            imported.result.request,
+            imported.email,
+          ),
+        state,
       );
-      const hasEmail = state.emails.some(
-        (candidate) => candidate.id === email.id,
+      const gmailReviewCandidates = mergeGmailReviewCandidates(
+        nextState,
+        result.reviewCandidates,
       );
 
-      if (hasRequest || hasEmail) {
+      nextState = demoStateSchema.parse({
+        ...nextState,
+        gmailReviewCandidates,
+        processedGmailMessageIds: [
+          ...new Set([
+            ...nextState.processedGmailMessageIds,
+            ...result.processedMessageIds,
+          ]),
+        ],
+        lastGmailSyncStats: {
+          ...result.stats,
+          uncertain: gmailReviewCandidates.length,
+        },
+      });
+
+      return nextState;
+    }
+
+    case "import_gmail_review": {
+      const candidate = state.gmailReviewCandidates.find(
+        ({ messageId }) => messageId === action.messageId,
+      );
+
+      if (candidate === undefined) {
         return state;
       }
 
+      const importedState = importRequest(
+        state,
+        candidate.proposedImport.result.request,
+        candidate.email,
+      );
+      const gmailReviewCandidates = importedState.gmailReviewCandidates.filter(
+        ({ messageId }) => messageId !== action.messageId,
+      );
+
       return demoStateSchema.parse({
-        ...state,
-        requests: [request, ...state.requests],
-        emails: [email, ...state.emails],
+        ...importedState,
+        gmailReviewCandidates,
+        lastGmailSyncStats:
+          importedState.lastGmailSyncStats === null
+            ? null
+            : {
+                ...importedState.lastGmailSyncStats,
+                uncertain: gmailReviewCandidates.length,
+              },
       });
     }
 
@@ -199,23 +370,10 @@ export function demoReducer(
       const assignment =
         action.assignmentResult ??
         assignManager(request, state.requests, state.managers);
-      let requestToConfirm = rfqRequestSchema.parse({
-        ...request,
-        managerId: request.managerId ?? assignment.managerId,
-      });
+      const requestToConfirm = applyManagerAssignment(request, assignment);
 
       if (!canConfirmRequest(requestToConfirm)) {
         return state;
-      }
-
-      if (
-        assignment.matchedRule !== "manual_assignment_preserved"
-      ) {
-        requestToConfirm = appendActivity(requestToConfirm, {
-          type: "assigned",
-          description: `${AUTO_ASSIGNMENT_ACTIVITY_PREFIX}${assignment.reason}`,
-          actorManagerId: assignment.managerId,
-        });
       }
 
       return upsertRequest(

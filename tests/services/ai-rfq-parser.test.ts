@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  analyzeGmailEmailWithOpenRouter,
   buildManualRfqImport,
   parseManualEmailWithOpenRouter,
 } from "../../lib/ai-rfq-parser";
@@ -99,6 +100,71 @@ describe("AI RFQ parser", () => {
       confidence: "high",
     });
     expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it("classifies and extracts a Gmail RFQ in one structured-output request", async () => {
+    const fetcher = providerFetch(
+      JSON.stringify({
+        classification: "rfq",
+        reason: "Есть явный запрос цены, товар, количество и артикул.",
+        extraction: validExtraction,
+      }),
+    );
+    const analysis = await analyzeGmailEmailWithOpenRouter(
+      input,
+      "sales@example.by",
+      { apiKey: "test-key", fetcher },
+    );
+
+    expect(analysis).toMatchObject({
+      classification: "rfq",
+      extraction: {
+        companyName: "ООО «ТестПак»",
+        subject: input.subject,
+      },
+    });
+
+    const requestBody = JSON.parse(
+      String(fetcher.mock.calls[0]?.[1]?.body),
+    ) as {
+      messages: Array<{ role: string; content: string }>;
+      response_format: {
+        type: string;
+        json_schema: { name: string; strict: boolean; schema: object };
+      };
+    };
+
+    expect(requestBody.response_format).toMatchObject({
+      type: "json_schema",
+      json_schema: {
+        name: "gmail_rfq_analysis",
+        strict: true,
+      },
+    });
+    expect(requestBody.response_format.json_schema.schema).toMatchObject({
+      type: "object",
+    });
+    expect(JSON.parse(requestBody.messages[1]?.content ?? "{}")).toEqual({
+      mailboxEmail: "sales@example.by",
+      email: input,
+    });
+  });
+
+  it("rejects a Gmail classification that violates the Zod decision contract", async () => {
+    await expect(
+      analyzeGmailEmailWithOpenRouter(input, "sales@example.by", {
+        apiKey: "test-key",
+        fetcher: providerFetch(
+          JSON.stringify({
+            classification: "not_rfq",
+            reason: "Реклама.",
+            extraction: validExtraction,
+          }),
+        ),
+      }),
+    ).rejects.toMatchObject({
+      code: "INVALID_PROVIDER_RESPONSE",
+    });
   });
 
   it("rejects invalid JSON returned by the model", async () => {

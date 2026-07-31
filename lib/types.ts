@@ -7,6 +7,9 @@ import {
   confidenceSchema,
   demoStateSchema,
   emailSourceSchema,
+  gmailClassificationSchema,
+  gmailEmailAnalysisSchema,
+  gmailReviewCandidateSchema,
   gmailSyncApiErrorCodeSchema,
   gmailSyncApiErrorSchema,
   gmailSyncInputSchema,
@@ -59,6 +62,11 @@ export type MissingField = z.infer<typeof missingFieldSchema>;
 export type RFQParseResult = z.infer<typeof rfqParseResultSchema>;
 export type ManualRfqImportResult = z.infer<
   typeof manualRfqImportResultSchema
+>;
+export type GmailClassification = z.infer<typeof gmailClassificationSchema>;
+export type GmailEmailAnalysis = z.infer<typeof gmailEmailAnalysisSchema>;
+export type GmailReviewCandidate = z.infer<
+  typeof gmailReviewCandidateSchema
 >;
 export type RfqParseApiErrorCode = z.infer<
   typeof rfqParseApiErrorCodeSchema

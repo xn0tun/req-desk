@@ -448,6 +448,9 @@ fixture-flow; console errors и failed requests — 0. Live-вызов OpenRoute
 
 **Статус: реализовано 2026-07-30; финальные проверки перечисляются в итоговом отчёте.**
 
+Исторический label-based контракт этого этапа заменён автообнаружением из этапа
+12; MIME parser, OAuth boundary и session-дедупликация переиспользованы.
+
 Добавлены `POST /api/gmail/sync`, прямой server-side OAuth/Gmail REST adapter,
 рекурсивный MIME parser, session-дедупликация Gmail message ID, per-message
 изоляция ошибок и AI fallback в «Требует ручного разбора». Состояние по-прежнему
@@ -466,3 +469,36 @@ fixture-flow; console errors и failed requests — 0. Live-вызов OpenRoute
 - OAuth UI, несколько аккаунтов, background sync, database или отправку;
 - IMAP/Outlook, изменение Gmail labels/read-state или parsing файлов;
 - возврат OAuth/OpenRouter секретов и raw provider errors в browser.
+
+## 12. Автоматическое обнаружение RFQ во входящих Gmail
+
+**Статус: реализовано 2026-08-01; фактические проверки фиксируются в `QA_REPORT.md`.**
+
+### Scope
+
+- получать до 20 message ID из `INBOX` по условию «непрочитано или получено за
+  последние 7 дней» без пользовательского label;
+- не изменять labels/read-state и не повторять успешно обработанные message ID;
+- одним strict structured-output AI-запросом возвращать `rfq`, `not_rfq` или
+  `uncertain`, краткую причину и extraction для `rfq`/`uncertain`;
+- импортировать только `rfq`, учитывать `not_rfq` в статистике, а `uncertain`
+  держать отдельно до действия «Импортировать как RFQ»;
+- применять к Gmail RFQ существующий reducer helper и `assignManager`;
+- изолировать fetch/classification/parsing error одного письма от остальных;
+- сделать Gmail-проверку основным действием, а fixture/ручной текст перенести в
+  «Демо и отладка».
+
+### Критерии готовности
+
+- summary показывает проверено, RFQ, не-RFQ, требуют проверки, дубликаты и ошибки;
+- повторная синхронизация не вызывает AI для обработанных message ID;
+- ошибка остаётся доступной для retry и не создаёт ложную RFQ-карточку;
+- тесты покрывают русское/английское RFQ, рассылку, обычную переписку,
+  `uncertain`, повтор, частичную ошибку и автоназначение;
+- проходят lint, typecheck, unit tests, build и e2e.
+
+### Не делать
+
+- background jobs, cron, database, OAuth UI, Outlook/IMAP или отправку email;
+- изменение Gmail labels/read-state и чтение содержимого вложений;
+- второй алгоритм назначения или второй AI-запрос для явного RFQ.

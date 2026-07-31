@@ -8,6 +8,7 @@ import { DEMO_TIME_ZONE, getDemoNow } from "../../lib/demo-clock";
 import { useDemoState } from "../../lib/demo-state";
 import { formatRussianDateTime } from "../../lib/date-format";
 import { primaryMockEmail } from "../../lib/fixtures/emails";
+import { getGmailFlowCounters } from "../../lib/gmail-selectors";
 import { rfqStatusLabels } from "../../lib/labels";
 import { mockRfqParser } from "../../lib/mock-parser";
 import { getMissingFields, hasNextStep } from "../../lib/request-rules";
@@ -26,7 +27,6 @@ import {
 } from "../../lib/schemas";
 import { getSla, isRequestOverdue } from "../../lib/sla";
 import type {
-  GmailSyncStats,
   Manager,
   MockEmail,
   RFQRequest,
@@ -418,8 +418,6 @@ export function RequestQueuePage() {
   const [importOpen, setImportOpen] = useState(false);
   const [gmailSyncPhase, setGmailSyncPhase] =
     useState<GmailSyncPhase>("idle");
-  const [gmailSyncStats, setGmailSyncStats] =
-    useState<GmailSyncStats | null>(null);
   const [gmailSyncError, setGmailSyncError] = useState("");
   const [lastGmailCheckAt, setLastGmailCheckAt] = useState<string | null>(null);
 
@@ -432,6 +430,7 @@ export function RequestQueuePage() {
     () => new Map(state.emails.map((email) => [email.id, email])),
     [state.emails],
   );
+  const gmailCounters = useMemo(() => getGmailFlowCounters(state), [state]);
 
   const metrics = useMemo(() => {
     const activeRequests = state.requests.filter(
@@ -448,11 +447,8 @@ export function RequestQueuePage() {
       },
       {
         label: "Требуют проверки",
-        value: activeRequests.filter(
-          (request) =>
-            getEffectiveRequestStatus(request, now) === "needs_review",
-        ).length,
-        detail: "есть сомнения",
+        value: gmailCounters.requiresReview,
+        detail: "сомнительные Gmail-письма",
         tone: "warning",
       },
       {
@@ -470,7 +466,7 @@ export function RequestQueuePage() {
         tone: "accent",
       },
     ] as const;
-  }, [now, state.requests]);
+  }, [gmailCounters.requiresReview, now, state.requests]);
 
   const filteredRequests = useMemo(
     () =>
@@ -559,9 +555,14 @@ export function RequestQueuePage() {
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            knownMessageIds: state.emails
-              .filter((email) => email.source === "gmail")
-              .map((email) => email.id),
+            knownMessageIds: [
+              ...new Set([
+                ...state.processedGmailMessageIds,
+                ...state.emails
+                  .filter((email) => email.source === "gmail")
+                  .map((email) => email.id),
+              ]),
+            ],
           }),
         });
       } catch {
@@ -597,15 +598,8 @@ export function RequestQueuePage() {
         );
       }
 
-      for (const imported of syncResult.data.imports) {
-        dispatch({
-          type: "import_request",
-          request: imported.result.request,
-          email: imported.email,
-        });
-      }
+      dispatch({ type: "apply_gmail_sync", result: syncResult.data });
 
-      setGmailSyncStats(syncResult.data.stats);
       setLastGmailCheckAt(syncResult.data.checkedAt);
       setGmailSyncPhase("success");
     } catch (error) {
@@ -632,11 +626,13 @@ export function RequestQueuePage() {
           <div className="gmail-sync-control">
             <button
               type="button"
-              className="secondary-button"
+              className="primary-button"
               onClick={checkGmail}
               disabled={gmailSyncPhase === "loading"}
             >
-              {gmailSyncPhase === "loading" ? "Проверяем почту…" : "Проверить почту"}
+              {gmailSyncPhase === "loading"
+                ? "Проверяем входящие…"
+                : "Проверить входящие"}
             </button>
             <span>
               {lastGmailCheckAt === null
@@ -650,27 +646,22 @@ export function RequestQueuePage() {
                   )}`}
             </span>
           </div>
-          <button
-            type="button"
-            className="primary-button"
-            onClick={() => setImportOpen(true)}
-          >
-            Импортировать новое письмо
-          </button>
         </div>
       </section>
 
-      {gmailSyncPhase === "success" && gmailSyncStats !== null ? (
+      {gmailSyncPhase === "success" && gmailCounters.lastSync !== null ? (
         <section className="gmail-sync-result" aria-live="polite">
           <strong>Проверка Gmail завершена</strong>
-          <span>Найдено: {gmailSyncStats.found}</span>
-          <span>Импортировано: {gmailSyncStats.imported}</span>
-          <span>Пропущено: {gmailSyncStats.skipped}</span>
-          <span>Ошибок: {gmailSyncStats.errors}</span>
-          {gmailSyncStats.errors > 0 ? (
+          <span>Проверено писем: {gmailCounters.lastSync.checked}</span>
+          <span>Найдено RFQ: {gmailCounters.lastSync.rfq}</span>
+          <span>Пропущено не-RFQ: {gmailCounters.lastSync.notRfq}</span>
+          <span>Требуют проверки: {gmailCounters.lastSync.uncertain}</span>
+          <span>Дубликаты: {gmailCounters.lastSync.duplicates}</span>
+          <span>Ошибки: {gmailCounters.lastSync.errors}</span>
+          {gmailCounters.lastSync.errors > 0 ? (
             <small>
-              Письма с ошибкой AI всё равно добавлены со статусом ручного
-              разбора; недоступные письма пропущены.
+              Письма с ошибкой не импортированы и будут доступны для повторной
+              проверки; остальные письма обработаны независимо.
             </small>
           ) : null}
         </section>
@@ -681,6 +672,61 @@ export function RequestQueuePage() {
           {gmailSyncError}
         </p>
       ) : null}
+
+      {state.gmailReviewCandidates.length > 0 ? (
+        <section className="gmail-review-panel" aria-labelledby="gmail-review-title">
+          <div>
+            <span className="section-kicker">Сомнительные письма</span>
+            <h2 id="gmail-review-title">Нужно проверить</h2>
+            <p>
+              Карточки RFQ не созданы. Импортируйте письмо только после ручной
+              проверки намерения клиента.
+            </p>
+          </div>
+          <div className="gmail-review-list">
+            {state.gmailReviewCandidates.map((candidate) => (
+              <article className="gmail-review-card" key={candidate.messageId}>
+                <div>
+                  <strong>{candidate.email.subject}</strong>
+                  <span>
+                    {candidate.email.fromName} · {candidate.email.fromEmail}
+                  </span>
+                  <p>{candidate.reason}</p>
+                </div>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() =>
+                    dispatch({
+                      type: "import_gmail_review",
+                      messageId: candidate.messageId,
+                    })
+                  }
+                >
+                  Импортировать как RFQ
+                </button>
+              </article>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      <details className="demo-tools">
+        <summary>Демо и отладка</summary>
+        <div>
+          <p>
+            Вспомогательный fixture и ручная вставка письма не входят в основной
+            Gmail-сценарий.
+          </p>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => setImportOpen(true)}
+          >
+            Импортировать тестовое письмо
+          </button>
+        </div>
+      </details>
 
       <section className="metric-grid" aria-label="Ключевые показатели очереди">
         {metrics.map((metric) => (

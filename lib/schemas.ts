@@ -203,6 +203,34 @@ export const rfqExtractionSchema = z
   })
   .strict();
 
+export const gmailClassificationSchema = z.enum([
+  "rfq",
+  "not_rfq",
+  "uncertain",
+]);
+
+const gmailClassificationReasonSchema = requiredTextSchema.max(300);
+
+export const gmailEmailAnalysisSchema = z
+  .object({
+    classification: gmailClassificationSchema,
+    reason: gmailClassificationReasonSchema,
+    extraction: rfqExtractionSchema.nullable(),
+  })
+  .strict()
+  .superRefine((analysis, context) => {
+    const extractionMustBeNull = analysis.classification === "not_rfq";
+
+    if (extractionMustBeNull !== (analysis.extraction === null)) {
+      context.addIssue({
+        code: "custom",
+        message:
+          "not_rfq требует null extraction, а rfq/uncertain требуют extraction",
+        path: ["extraction"],
+      });
+    }
+  });
+
 export const missingFieldCodeSchema = z.enum([
   "company_name",
   "contact_name",
@@ -262,18 +290,46 @@ export const gmailSyncInputSchema = z
 
 export const gmailSyncStatsSchema = z
   .object({
-    found: z.number().int().nonnegative(),
-    imported: z.number().int().nonnegative(),
-    skipped: z.number().int().nonnegative(),
+    checked: z.number().int().nonnegative(),
+    rfq: z.number().int().nonnegative(),
+    notRfq: z.number().int().nonnegative(),
+    uncertain: z.number().int().nonnegative(),
+    duplicates: z.number().int().nonnegative(),
     errors: z.number().int().nonnegative(),
   })
   .strict();
+
+export const gmailReviewCandidateSchema = z
+  .object({
+    messageId: idSchema,
+    reason: gmailClassificationReasonSchema,
+    email: mockEmailSchema,
+    proposedImport: manualRfqImportResultSchema,
+  })
+  .strict()
+  .superRefine((candidate, context) => {
+    const ids = [
+      candidate.email.id,
+      candidate.proposedImport.email.id,
+      candidate.proposedImport.result.request.sourceMessageId,
+    ];
+
+    if (ids.some((id) => id !== candidate.messageId)) {
+      context.addIssue({
+        code: "custom",
+        message: "Все uncertain-ссылки должны использовать один Gmail message ID",
+        path: ["messageId"],
+      });
+    }
+  });
 
 export const gmailSyncResultSchema = z
   .object({
     checkedAt: z.string().datetime({ offset: true }),
     stats: gmailSyncStatsSchema,
     imports: z.array(manualRfqImportResultSchema),
+    reviewCandidates: z.array(gmailReviewCandidateSchema),
+    processedMessageIds: z.array(idSchema),
   })
   .strict();
 
@@ -281,7 +337,6 @@ export const gmailSyncApiErrorCodeSchema = z.enum([
   "INVALID_INPUT",
   "MISSING_CONFIGURATION",
   "AUTHENTICATION_FAILED",
-  "LABEL_NOT_FOUND",
   "GMAIL_UNAVAILABLE",
   "INTERNAL_ERROR",
 ]);
@@ -328,5 +383,8 @@ export const demoStateSchema = z
     emails: z.array(mockEmailSchema),
     managers: z.array(managerSchema),
     drafts: z.array(clarificationDraftSchema),
+    gmailReviewCandidates: z.array(gmailReviewCandidateSchema),
+    processedGmailMessageIds: z.array(idSchema),
+    lastGmailSyncStats: gmailSyncStatsSchema.nullable(),
   })
   .strict();

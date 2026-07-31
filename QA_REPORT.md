@@ -231,3 +231,126 @@ fetch-тестами. Интерактивный in-app browser снова бы�
 is available`, список пуст), поэтому визуальный in-app QA не заявляется;
 использован репозиторный production Chromium/CDP smoke на 1440×1000. Точное
 время 90–120-секундного walkthrough в этом дополнении не измерялось.
+
+## Дополнение: автоматическое обнаружение RFQ во входящих Gmail
+
+Дата: 2026-08-01.
+
+Проверен переход с пользовательского label `RFQ` на автоматическую
+классификацию Inbox:
+
+- Gmail list test подтвердил `maxResults=20`, системный `labelIds=INBOX`, query
+  `{is:unread newer_than:7d}`, `includeSpamTrash=false`, отсутствие label lookup
+  и отсутствие изменяющих Gmail-запросов;
+- OpenRouter test подтвердил один strict `json_schema` request с корневым
+  объектом `gmail_rfq_analysis`, mailbox context и повторной Zod-валидацией;
+- service/state tests покрыли явное русское RFQ, явное английское RFQ,
+  рекламную рассылку, обычную внутреннюю переписку, `uncertain` без
+  автоматической карточки, ручной импорт сомнительного письма, повторную
+  синхронизацию, изоляцию ошибки одного письма и автоназначение через общий
+  manager rule;
+- production Chromium/CDP smoke на 1440×1000 проверил новое основное действие
+  «Проверить входящие», безопасную ошибку отсутствующей Gmail-конфигурации,
+  mocked success summary, добавление явного RFQ, отдельный блок `uncertain`,
+  действие «Импортировать как RFQ», reset, раскрытие вспомогательного блока
+  «Демо и отладка» и полный прежний fixture → correction → assignment →
+  confirmation → draft flow;
+- console errors — 0, failed requests — 0.
+
+Финальный прогон:
+
+```text
+npm run lint
+exit 0
+
+npm run typecheck
+exit 0
+
+npm test
+Test Files  13 passed (13)
+Tests       77 passed (77)
+exit 0
+
+npm run build
+Compiled successfully
+TypeScript completed
+/api/gmail/sync и /api/rfq/parse собраны как dynamic Route Handlers
+exit 0
+
+npm run e2e
+viewport: 1440x1000
+missingGmailConfigurationVisible: true
+automaticGmailDetectionValidated: true
+uncertainReviewValidated: true
+manualModeValidated: true
+updatedStatus: В работе
+consoleErrors: 0
+failedRequests: 0
+exit 0
+```
+
+Build снова вывел `EPERM` при попытке проверить закрытый `.env.local`, но
+завершился успешно. Live-success Gmail/OpenRouter не выполнялся: секреты не
+читались и не выводились. Positive Gmail UI-path использовал mocked API response.
+Поэтому реальная точность классификации и сохранение Gmail read-state/labels
+подтверждаются архитектурой read-only GET adapter и изолированными тестами, но
+не live-интеграционным прогоном. Точное время нового Gmail walkthrough 90–120
+секунд не измерялось.
+
+## Дополнение: focused Gmail counters/idempotency fix
+
+Дата: 2026-08-01.
+
+Подтверждены и исправлены две причины:
+
+- Gmail summary держал `stats.uncertain` в локальном React state, а dashboard
+  считал RFQ со статусом `needs_review`; значения имели разные источники и
+  семантику;
+- после `apply uncertain → import uncertain` stale повторный
+  `apply_gmail_sync` мог снова добавить candidate: merge исключал только IDs из
+  текущего `result.imports`, но не Gmail IDs уже созданных карточек.
+
+После исправления last-sync stats и candidates находятся в `DemoState`, summary
+и dashboard используют один selector, merge сохраняет одну запись на Gmail
+message ID и блокирует уже импортированные Gmail IDs.
+
+Regression tests покрыли:
+
+- одинаковый sync result, dispatch два раза;
+- два разных Gmail IDs с полностью одинаковым текстом;
+- повторный sync одного message ID без повторного AI-вызова;
+- импорт uncertain ровно один раз, повторный click и stale повторный dispatch;
+- session-дедупликацию RFQ/not-RFQ и retryable error;
+- равенство summary/dashboard counters до и после uncertain import.
+
+Финальный прогон:
+
+```text
+npm run lint
+exit 0
+
+npm run typecheck
+exit 0
+
+npm test
+Test Files  14 passed (14)
+Tests       82 passed (82)
+exit 0
+
+npm run build
+Compiled successfully
+TypeScript completed
+exit 0
+
+npm run e2e
+automaticGmailDetectionValidated: true
+uncertainReviewValidated: true
+gmailCountersConsistent: true
+consoleErrors: 0
+failedRequests: 0
+exit 0
+```
+
+Build вывел прежнее sandbox-предупреждение `EPERM` для закрытого `.env.local`,
+но завершился с exit 0. Live Gmail/OpenRouter не запускались; e2e positive path
+использовал mocked API response.

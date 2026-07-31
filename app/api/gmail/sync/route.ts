@@ -68,14 +68,6 @@ export async function POST(request: Request): Promise<Response> {
         );
       }
 
-      if (error.code === "LABEL_NOT_FOUND") {
-        return errorResponse(
-          422,
-          error.code,
-          "В Gmail не найден label «RFQ». Создайте его и добавьте к тестовым письмам.",
-        );
-      }
-
       return errorResponse(
         502,
         error.code,

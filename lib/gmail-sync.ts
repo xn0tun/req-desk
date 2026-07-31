@@ -1,18 +1,17 @@
 import { z } from "zod";
 
 import {
+  analyzeGmailEmailWithOpenRouter,
   buildEmailRfqImport,
-  extractRfqWithOpenRouter,
 } from "./ai-rfq-parser";
 import { parseGmailMessage } from "./gmail-message";
 import {
+  gmailEmailAnalysisSchema,
   gmailSyncResultSchema,
   manualEmailInputSchema,
-  manualRfqImportResultSchema,
-  rfqExtractionSchema,
-  rfqRequestSchema,
 } from "./schemas";
 import type {
+  GmailEmailAnalysis,
   GmailSyncApiErrorCode,
   GmailSyncResult,
   ManualEmailInput,
@@ -23,28 +22,13 @@ import type {
 
 const GOOGLE_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const GMAIL_API_BASE_URL = "https://gmail.googleapis.com/gmail/v1";
-const RFQ_LABEL_NAME = "RFQ";
-const GMAIL_MESSAGE_LIMIT = 10;
+const GMAIL_MESSAGE_LIMIT = 20;
+const GMAIL_RECENT_WINDOW_DAYS = 7;
 const AI_BODY_LIMIT = 20_000;
 
 const oauthTokenResponseSchema = z
   .object({
     access_token: z.string().trim().min(1),
-  })
-  .passthrough();
-
-const gmailLabelsResponseSchema = z
-  .object({
-    labels: z
-      .array(
-        z
-          .object({
-            id: z.string().trim().min(1),
-            name: z.string().trim().min(1),
-          })
-          .passthrough(),
-      )
-      .optional(),
   })
   .passthrough();
 
@@ -69,24 +53,41 @@ type GmailConfiguration = Readonly<{
   userEmail: string;
 }>;
 
+type GmailAnalyzer = (
+  input: ManualEmailInput,
+  mailboxEmail: string,
+) => Promise<GmailEmailAnalysis>;
+
 type GmailSyncOptions = Readonly<{
   clientId?: string;
   clientSecret?: string;
   refreshToken?: string;
   userEmail?: string;
   fetcher?: typeof fetch;
-  analyze?: (input: ManualEmailInput) => Promise<RFQExtraction>;
+  analyze?: GmailAnalyzer;
   now?: () => Date;
 }>;
 
-type MessageImportOutcome =
+type MessageAnalysisOutcome =
   | Readonly<{
+      kind: "rfq";
+      messageId: string;
       imported: ManualRfqImportResult;
-      errorCount: number;
     }>
   | Readonly<{
-      imported: null;
-      errorCount: 1;
+      kind: "not_rfq";
+      messageId: string;
+    }>
+  | Readonly<{
+      kind: "uncertain";
+      messageId: string;
+      reason: string;
+      email: MockEmail;
+      proposedImport: ManualRfqImportResult;
+    }>
+  | Readonly<{
+      kind: "error";
+      messageId: string;
     }>;
 
 export class GmailSyncError extends Error {
@@ -237,48 +238,16 @@ async function gmailGet(
   return parseJsonResponse(response);
 }
 
-async function getRfqLabelId(
+async function listInboxMessageIds(
   userPath: string,
-  accessToken: string,
-  fetcher: typeof fetch,
-): Promise<string> {
-  const payload = await gmailGet(
-    `/users/${userPath}/labels`,
-    accessToken,
-    fetcher,
-  );
-  const labels = gmailLabelsResponseSchema.safeParse(payload);
-
-  if (!labels.success) {
-    throw new GmailSyncError(
-      "GMAIL_UNAVAILABLE",
-      "Gmail returned an invalid label list",
-    );
-  }
-
-  const rfqLabel = labels.data.labels?.find(
-    (label) => label.name === RFQ_LABEL_NAME,
-  );
-
-  if (rfqLabel === undefined) {
-    throw new GmailSyncError(
-      "LABEL_NOT_FOUND",
-      "The RFQ label was not found",
-    );
-  }
-
-  return rfqLabel.id;
-}
-
-async function listRfqMessageIds(
-  userPath: string,
-  labelId: string,
   accessToken: string,
   fetcher: typeof fetch,
 ): Promise<string[]> {
   const query = new URLSearchParams({
     maxResults: String(GMAIL_MESSAGE_LIMIT),
-    labelIds: labelId,
+    labelIds: "INBOX",
+    q: `{is:unread newer_than:${GMAIL_RECENT_WINDOW_DAYS}d}`,
+    includeSpamTrash: "false",
   });
   const payload = await gmailGet(
     `/users/${userPath}/messages?${query.toString()}`,
@@ -294,7 +263,7 @@ async function listRfqMessageIds(
     );
   }
 
-  return (messageList.data.messages ?? []).map((message) => message.id);
+  return [...new Set((messageList.data.messages ?? []).map(({ id }) => id))];
 }
 
 async function getMessage(
@@ -325,16 +294,16 @@ function toAiInput(email: MockEmail): ManualEmailInput {
   });
 }
 
-function getImportMetadata(
+function buildGmailImport(
   email: MockEmail,
   input: ManualEmailInput,
-  parsedDescription: string,
-) {
-  return {
+  extraction: RFQExtraction,
+): ManualRfqImportResult {
+  return buildEmailRfqImport(input, extraction, {
     messageId: email.id,
     requestId: `rfq-gmail-${email.id}`,
     fixtureId: email.fixtureId,
-    source: "gmail" as const,
+    source: "gmail",
     receivedAt: email.receivedAt,
     subject: email.subject,
     fromName: email.fromName,
@@ -342,86 +311,47 @@ function getImportMetadata(
     body: email.body,
     attachments: email.attachments,
     isSynthetic: false,
-    createdDescription: "Запрос создан из письма Gmail с label RFQ",
-    parsedDescription,
-  };
-}
-
-function buildManualReviewImport(
-  email: MockEmail,
-  input: ManualEmailInput,
-): ManualRfqImportResult {
-  const extraction = rfqExtractionSchema.parse({
-    companyName: null,
-    contactName: email.fromName,
-    contactEmail: email.fromEmail,
-    subject: input.subject,
-    items: [],
-    missingFields: ["companyName", "items"],
-    overallConfidence: "low",
-  });
-  const imported = buildEmailRfqImport(
-    input,
-    extraction,
-    getImportMetadata(
-      email,
-      input,
-      "AI-анализ не выполнен; письмо требует ручного разбора",
-    ),
-  );
-  const request = rfqRequestSchema.parse({
-    ...imported.result.request,
-    issues: [
-      {
-        id: `issue-${imported.result.request.id}-ai-analysis`,
-        fieldPath: "aiAnalysis",
-        kind: "missing",
-        message: "AI-анализ не выполнен — требуется ручной разбор",
-        resolved: false,
-      },
-      ...imported.result.request.issues,
-    ],
-  });
-
-  return manualRfqImportResultSchema.parse({
-    ...imported,
-    result: { request },
+    createdDescription: "RFQ автоматически найдено во входящих Gmail",
+    parsedDescription:
+      "Классификация и данные получены одним AI-запросом и проверены Zod",
   });
 }
 
-async function importMessage(
+async function analyzeMessage(
   email: MockEmail,
-  analyze: (input: ManualEmailInput) => Promise<RFQExtraction>,
-): Promise<MessageImportOutcome> {
+  mailboxEmail: string,
+  analyze: GmailAnalyzer,
+): Promise<MessageAnalysisOutcome> {
   const input = toAiInput(email);
+  const analysis = gmailEmailAnalysisSchema.parse(
+    await analyze(input, mailboxEmail),
+  );
 
-  if (email.body.trim().length === 0) {
+  if (analysis.classification === "not_rfq") {
+    return { kind: "not_rfq", messageId: email.id };
+  }
+
+  if (analysis.extraction === null) {
+    throw new Error("RFQ analysis did not include extraction");
+  }
+
+  const proposedImport = buildGmailImport(email, input, analysis.extraction);
+
+  if (analysis.classification === "rfq") {
     return {
-      imported: buildManualReviewImport(email, input),
-      errorCount: 1,
+      kind: "rfq",
+      messageId: email.id,
+      imported: proposedImport,
     };
   }
 
-  try {
-    const extraction = await analyze(input);
-    return {
-      imported: buildEmailRfqImport(
-        input,
-        extraction,
-        getImportMetadata(
-          email,
-          input,
-          "Данные извлечены AI-парсером и проверены Zod",
-        ),
-      ),
-      errorCount: 0,
-    };
-  } catch {
-    return {
-      imported: buildManualReviewImport(email, input),
-      errorCount: 1,
-    };
-  }
+  return {
+    kind: "uncertain",
+    messageId: email.id,
+    reason: analysis.reason,
+    email,
+    proposedImport,
+  };
 }
 
 export async function syncGmailRfq(
@@ -430,21 +360,15 @@ export async function syncGmailRfq(
 ): Promise<GmailSyncResult> {
   const configuration = getGmailConfiguration(options);
   const fetcher = options.fetcher ?? fetch;
-  const analyze = options.analyze ?? extractRfqWithOpenRouter;
+  const analyze = options.analyze ?? analyzeGmailEmailWithOpenRouter;
   const now = options.now ?? (() => new Date());
   const accessToken = await getAccessToken(configuration, fetcher);
   const userPath = encodeURIComponent(configuration.userEmail);
-  const labelId = await getRfqLabelId(userPath, accessToken, fetcher);
-  const messageIds = await listRfqMessageIds(
-    userPath,
-    labelId,
-    accessToken,
-    fetcher,
-  );
+  const messageIds = await listInboxMessageIds(userPath, accessToken, fetcher);
   const knownIds = new Set(knownMessageIds);
   const newMessageIds = messageIds.filter((messageId) => !knownIds.has(messageId));
   const outcomes = await Promise.all(
-    newMessageIds.map(async (messageId): Promise<MessageImportOutcome> => {
+    newMessageIds.map(async (messageId): Promise<MessageAnalysisOutcome> => {
       try {
         const email = await getMessage(
           userPath,
@@ -452,30 +376,42 @@ export async function syncGmailRfq(
           accessToken,
           fetcher,
         );
-        return importMessage(email, analyze);
+        return await analyzeMessage(email, configuration.userEmail, analyze);
       } catch {
-        return {
-          imported: null,
-          errorCount: 1,
-        };
+        return { kind: "error", messageId };
       }
     }),
   );
   const imports = outcomes.flatMap((outcome) =>
-    outcome.imported === null ? [] : [outcome.imported],
+    outcome.kind === "rfq" ? [outcome.imported] : [],
+  );
+  const reviewCandidates = outcomes.flatMap((outcome) =>
+    outcome.kind === "uncertain"
+      ? [
+          {
+            messageId: outcome.messageId,
+            reason: outcome.reason,
+            email: outcome.email,
+            proposedImport: outcome.proposedImport,
+          },
+        ]
+      : [],
   );
 
   return gmailSyncResultSchema.parse({
     checkedAt: now().toISOString(),
     stats: {
-      found: messageIds.length,
-      imported: imports.length,
-      skipped: messageIds.length - newMessageIds.length,
-      errors: outcomes.reduce(
-        (total, outcome) => total + outcome.errorCount,
-        0,
-      ),
+      checked: newMessageIds.length,
+      rfq: imports.length,
+      notRfq: outcomes.filter(({ kind }) => kind === "not_rfq").length,
+      uncertain: reviewCandidates.length,
+      duplicates: messageIds.length - newMessageIds.length,
+      errors: outcomes.filter(({ kind }) => kind === "error").length,
     },
     imports,
+    reviewCandidates,
+    processedMessageIds: outcomes.flatMap((outcome) =>
+      outcome.kind === "error" ? [] : [outcome.messageId],
+    ),
   });
 }

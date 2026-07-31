@@ -95,7 +95,8 @@ tests/
 - `Manager`: идентификатор, имя, инициалы и active flag.
 - `ActivityLogEntry`: тип, время, описание и actor.
 - `ClarificationDraft`: request id, текст и детерминированные timestamps.
-- `DemoState`: requests, emails, managers и drafts одной вкладки.
+- `DemoState`: requests, emails, managers, drafts, обработанные Gmail message ID,
+  отдельные review-candidates и stats последней Gmail-проверки одной вкладки.
 
 Неизвестные значения представлены `null`, а не `undefined`.
 
@@ -119,7 +120,8 @@ tests/
 Reducer поддерживает только сценарий демо:
 
 - добавить результат локального импорта;
-- добавить результаты ручной Gmail-синхронизации с дедупликацией source message id;
+- применить результат ручной Gmail-синхронизации, дедуплицировать source message
+  id и отдельно хранить `uncertain` до решения пользователя;
 - сохранить валидную проекцию карточки;
 - подтвердить запрос при выполненном readiness-contract;
 - создать или изменить локальный черновик;
@@ -127,6 +129,11 @@ Reducer поддерживает только сценарий демо:
 - сбросить seed.
 
 Reducer не выполняет сеть, не читает файлы и не обращается к browser storage. Значимые действия добавляются в activity log текущей сессии.
+
+Gmail summary и dashboard review-counter читают один `getGmailFlowCounters`.
+Число `uncertain` всегда выводится из текущих review-candidates. Reducer merge
+идемпотентен по Gmail message ID и не восстанавливает candidate, если этот ID уже
+присутствует среди импортированных Gmail-писем.
 
 ## 8. Детерминированные services
 
@@ -145,13 +152,21 @@ Reducer не выполняет сеть, не читает файлы и не �
 
 ### Gmail sync
 
-`POST /api/gmail/sync` принимает только Gmail message ID, уже известные текущей
-вкладке. Server-only adapter получает access token из OAuth refresh token,
-разрешает label `RFQ` по имени, запрашивает до 10 message ID и получает каждое
-письмо в формате `full`. Чистый MIME parser предпочитает `text/plain`,
-использует очищенный `text/html` как fallback и сохраняет только названия и
-MIME-типы вложений. Ошибка одного письма изолирована; ошибка AI создаёт обычный
-`needs_review` RFQ с оригиналом письма.
+`POST /api/gmail/sync` принимает только Gmail message ID, уже обработанные в
+текущей вкладке. Server-only adapter получает access token из OAuth refresh
+token, запрашивает до 20 message ID с системным label `INBOX` и query
+`{is:unread newer_than:7d}`, затем получает каждое письмо в формате `full`.
+Чистый MIME parser предпочитает `text/plain`, использует очищенный `text/html`
+как fallback и сохраняет только названия и MIME-типы вложений. Adapter выполняет
+только Gmail GET-запросы и не меняет labels/read-state.
+
+Для каждого нового письма общий OpenRouter boundary одним strict structured
+output возвращает `classification`, `reason` и extraction. `rfq` сразу
+преобразуется существующим `buildEmailRfqImport`; `not_rfq` не попадает в
+domain-коллекцию; `uncertain` хранит proposed import отдельно до решения
+пользователя. Ошибка одного письма изолирована и не помечает message ID
+обработанным. Reducer применяет успешные Gmail imports через тот же
+`importRequest`/`assignManager`, что и остальные источники.
 
 ### Генератор черновика
 
@@ -180,10 +195,11 @@ MIME-типы вложений. Ошибка одного письма изол�
 
 ## 11. Parser boundary
 
-Mock parser, AI parser и Gmail adapter сходятся в существующем
-`RFQParseResult` перед `DemoState`. Gmail передаёт клиенту только нормализованные
-письма и карточки; OAuth/OpenRouter секреты читаются серверными модулями из
-окружения. Provider SDK, upload/OCR pipeline, retries и database не реализованы.
+Mock parser, AI parser и Gmail adapter сходятся в существующем `RFQParseResult`
+перед RFQ-коллекцией `DemoState`. Gmail sync дополнительно возвращает Zod-
+валидированные stats, review-candidates и обработанные message ID. OAuth/
+OpenRouter секреты читаются серверными модулями из окружения. Provider SDK,
+upload/OCR pipeline, background retries и database не реализованы.
 
 ## 12. Проверки
 
